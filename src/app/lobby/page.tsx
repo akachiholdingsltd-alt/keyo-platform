@@ -12,6 +12,7 @@ export default function LobbyPage() {
   const [roleFilter, setRoleFilter] = useState<"all" | RoleCategory>("all");
   const [joinCode, setJoinCode] = useState("");
   const [creating, setCreating] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const visibleProfs =
     roleFilter === "all" ? PROFESSIONS : PROFESSIONS.filter((p) => p.cat === roleFilter);
@@ -26,6 +27,7 @@ export default function LobbyPage() {
 
   async function handleCreateRoom() {
     setCreating(true);
+    setJoinError(null);
     try {
       const res = await fetch("/api/rooms", {
         method: "POST",
@@ -35,19 +37,30 @@ export default function LobbyPage() {
       const data = await res.json();
       const code = data.roomCode || "SOLO01";
       router.push(
-        `/play/${code}?prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}`
+        `/play/${code}?prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=0`
       );
     } finally {
       setCreating(false);
     }
   }
 
-  function handleJoinRoom(e: React.FormEvent) {
+  async function handleJoinRoom(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = joinCode.trim().toUpperCase();
     if (!cleaned) return;
+    setJoinError(null);
+    const res = await fetch("/api/rooms/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roomCode: cleaned, displayName, professionId, dreamId }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setJoinError(data.error || "Could not join room.");
+      return;
+    }
     router.push(
-      `/play/${cleaned}?prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}`
+      `/play/${cleaned}?prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=${data.seatIndex ?? 1}&pid=${encodeURIComponent(data.playerId || "")}`
     );
   }
 
@@ -57,7 +70,7 @@ export default function LobbyPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
-              KEYO Multiplayer &amp; Solo Lobby
+              KEYO 2–6 Player Realtime Lobby
             </span>
             <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mt-0.5">
               Choose Your Value-Chain Career &amp; Launch a Room
@@ -91,7 +104,7 @@ export default function LobbyPage() {
         </div>
 
         <form onSubmit={handleJoinRoom} className="flex flex-wrap items-center gap-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-          <span className="text-xs font-bold text-slate-600">Have a friend&apos;s room code?</span>
+          <span className="text-xs font-bold text-slate-600">Join a friend&apos;s live room:</span>
           <input
             type="text"
             value={joinCode}
@@ -106,6 +119,7 @@ export default function LobbyPage() {
           >
             Join Room
           </button>
+          {joinError && <span className="text-xs font-bold text-rose-700">{joinError}</span>}
         </form>
 
         <div className="flex flex-wrap gap-2">

@@ -1,24 +1,22 @@
-# KEYO — Full-Stack Agribusiness Wealth Platform & Multiplayer Game
+# KEYO v2 — Full-Stack Agribusiness Wealth Platform & Multiplayer Game
 
-Deployable **Next.js 15 (App Router, TypeScript, Tailwind CSS) + Supabase (Auth, Postgres, Realtime)** codebase for **KEYO**, an agribusiness financial literacy platform and multiplayer value-chain board game built in Kenya for Africa and a global audience.
+Deployable **Next.js 15 + Supabase** codebase for **KEYO**.
 
-## Key Features
-- **Passwordless Magic-Link Auth** (`/login` + `/auth/callback`) via Supabase Auth.
-- **Real-Time Multiplayer Game Lobbies** (`/lobby` & `/play/[roomCode]`) supporting 2–6 players via Supabase Realtime, plus instant Solo Practice mode.
-- **20 Agricultural Value-Chain Professions & 6 Outer-Track Dreams** (`src/lib/game/data.ts`) covering production, aggregation, cold-chain logistics, agronomy, farm architecture, agri-law, agri-insurance, and agrovets.
-- **White-Label Banking Slot (`Keyo Bank`) & Live Partner Bidding Portal** (`/partners` + `/api/bids`) so banks, insurers, agrovets, and logistics firms can bid to brand slots and embed their real products into gameplay.
-- **Agri-Finance Calculators** (`/tools`) with KES/USD toggle (Keyo Bank Agri-Loan & Mechanization Calculator, Farm Cash Flow Evaluator, Personal Financial Statement).
-- **Community Impact Dashboard** (`/impact`) tracking the 10% revenue share allocated to Rural & Smallholder Livelihoods.
+## What's New in v2
+- **Real-Time 2–6 Player Turns & In-Room Chat** (`/lobby`, `/play/[roomCode]`): Share a 6-character room code or invite link so friends and agribusiness clubs can play turn-by-turn across devices with live chat.
+- **Admin & Sponsor Approval Dashboard (`/admin`)**:
+  - Edit site copy, hero headline, announcement banner, USD rate, and **Community Impact %** live in Postgres.
+  - Review incoming corporate bids and click **Approve & Activate Brand** to swap **Keyo Bank** (or any value-chain slot) across every live game board in one click.
+  - Default Admin PIN: `KEYO2026` (change it anytime by adding `ADMIN_PIN` in Vercel Environment Variables).
+- **90-Card Agribusiness Deck** (`src/lib/game/data.ts`): 28 Small Deals, 22 Big Deals, 18 Market/Climate Shocks, 12 Doodads, and 10 Fast Track Mega Deals.
 
-## 5-Minute Deployment Guide (Supabase + Vercel)
-1. **Create a Supabase Project** at [supabase.com](https://supabase.com).
-2. **Run the Database Migration**: Open the Supabase SQL Editor and run `supabase/migrations/001_initial_schema.sql`.
-3. **Configure Auth**: In Supabase Authentication -> URL Configuration, add `http://localhost:3000/auth/callback` and your production Vercel URL `https://your-domain.vercel.app/auth/callback`.
-4. **Run Locally**:
-   ```bash
-   cp .env.example .env.local
-   # Paste your NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY
-   npm install
-   npm run dev
-   ```
-5. **Deploy Live on Vercel**: Push this folder to GitHub, import into [vercel.com](https://vercel.com), add the 3 environment variables from `.env.example`, and click **Deploy**.
+## Upgrading Your Live Deployment
+1. Run `supabase/migrations/002_v2_upgrades.sql` in your **Supabase SQL Editor**.
+2. Upload the updated `src` and `supabase` folders to your GitHub repo (`keyo-platform`) and click **Commit changes**. Vercel will automatically redeploy.
+3. *(Optional)* In Vercel → **Settings → Environment Variables**, add `ADMIN_PIN` (Type: Secret) with your private admin password.
+
+## Connecting Your Custom Domain (e.g. `keyo.co.ke` or `playkeyo.com`)
+1. Purchase your domain from any registrar (e.g. Kenya Web Experts, Safaricom Domains, Namecheap, or Cloudflare).
+2. In **Vercel → `keyo-platform` → Settings → Domains**, type your domain and click **Add**.
+3. Copy the DNS records Vercel shows (`A` record `76.76.21.21` and `CNAME` `cname.vercel-dns.com`) into your domain registrar's DNS panel.
+4. Once SSL turns green in Vercel, add `https://yourdomain.com/auth/callback` in **Supabase → Authentication → URL Configuration → Redirect URLs**.

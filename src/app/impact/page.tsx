@@ -1,11 +1,25 @@
 "use client";
 
-import { useState } from "react";
-import { formatMoney } from "@/lib/game/data";
+import { useEffect, useState } from "react";
+import { DEFAULT_PLATFORM_SETTINGS, formatMoney } from "@/lib/game/data";
 
 export default function ImpactPage() {
+  const [fundName, setFundName] = useState(DEFAULT_PLATFORM_SETTINGS.community_fund_name);
   const [slotsSold, setSlotsSold] = useState(6);
-  const [sharePct, setSharePct] = useState(10);
+  const [sharePct, setSharePct] = useState(DEFAULT_PLATFORM_SETTINGS.community_impact_pct);
+
+  useEffect(() => {
+    fetch("/api/admin/settings")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.settings) {
+          setFundName(d.settings.community_fund_name || DEFAULT_PLATFORM_SETTINGS.community_fund_name);
+          setSharePct(Number(d.settings.community_impact_pct) || 10);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const annualFund = Math.round(slotsSold * 1500000 * (sharePct / 100));
 
   return (
@@ -15,9 +29,9 @@ export default function ImpactPage() {
           <span className="inline-block px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold uppercase">
             Built in Kenya &bull; Open to Africa &amp; the World
           </span>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900">KEYO Community Livelihoods Fund</h1>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-900">{fundName}</h1>
           <p className="text-sm text-slate-700 leading-relaxed">
-            <strong>KEYO</strong> stands for <strong>Harvest</strong>. A transparent percentage of all platform and corporate partner-slot revenue flows directly into the <strong>Keyo Community Livelihoods Fund</strong>—financing smallholder solar drip irrigation, youth aquaculture cages, and free agribusiness financial literacy workshops.
+            <strong>KEYO</strong> stands for <strong>Harvest</strong>. Currently <strong>{sharePct}%</strong> of all platform and corporate partner-slot revenue flows directly into the <strong>{fundName}</strong>—financing smallholder solar drip irrigation, youth aquaculture cages, and free agribusiness financial literacy workshops.
           </p>
         </div>
 
@@ -30,7 +44,7 @@ export default function ImpactPage() {
             </div>
             <div>
               <div className="flex justify-between mb-1"><span>Community Revenue Share</span><strong>{sharePct}%</strong></div>
-              <input type="range" min={5} max={25} value={sharePct} onChange={(e) => setSharePct(Number(e.target.value))} className="w-full accent-amber-400" />
+              <input type="range" min={1} max={40} value={sharePct} onChange={(e) => setSharePct(Number(e.target.value))} className="w-full accent-amber-400" />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3 text-xs">
