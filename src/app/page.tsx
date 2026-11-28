@@ -24,10 +24,10 @@ export default async function HomePage() {
   if (supabase) {
     const [{ data: sData }, { data: bankSlot }] = await Promise.all([
       supabase.from("platform_settings").select("*").eq("id", "default").maybeSingle(),
-      supabase.from("sponsor_slots").select("active_brand, default_brand").eq("id", "bank").maybeSingle(),
+      supabase.from("geo_sponsor_assignments").select("active_brand").eq("slot_id", "bank").eq("is_active", true).limit(1).maybeSingle(),
     ]);
     if (sData) settings = { ...DEFAULT_PLATFORM_SETTINGS, ...sData };
-    if (bankSlot) bankBrand = bankSlot.active_brand || bankSlot.default_brand || "Keyo Bank";
+    if (bankSlot?.active_brand) bankBrand = bankSlot.active_brand;
   }
 
   return (
@@ -110,13 +110,50 @@ export default async function HomePage() {
 
       <div className="african-ribbon" />
 
-      {/* Warm Family Game-Night Showcase + 4-Step How to Play */}
+      {/* Emotional Origin Story: Why KEYO Exists & Africa as the World's Food Basket */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-14 pb-6">
+        <div className="bg-[#052017] text-white rounded-3xl border-2 border-[#d4a23a]/40 p-7 sm:p-12 shadow-xl grid lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-7 space-y-4">
+            <span className="inline-block px-3 py-1 rounded-full bg-[#c2592c]/30 border border-[#d4a23a]/50 text-[#f3d27a] text-xs font-extrabold uppercase tracking-widest">
+              The Meaning Behind KEYO
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-black leading-tight">
+              &ldquo;Keyo&rdquo; Means <span className="text-[#f3d27a]">Harvest</span>—and Africa Is the World&apos;s Food Basket.
+            </h2>
+            <p className="text-sm sm:text-base text-emerald-100/90 leading-relaxed">
+              Across East Africa, <strong>Keyo</strong> is the word for <em>harvest</em>—that proud, joyful season when patience, sunlight, and hard work finally fill the granaries. It also carries a second meaning: <em>to spread and broadcast</em>.
+            </p>
+            <p className="text-sm sm:text-base text-emerald-100/85 leading-relaxed">
+              We created KEYO out of a deep belief and a quiet frustration: our continent holds the fertile land, the sunshine, the freshwater, and the youngest workforce on earth to feed the world—yet for too long, we have exported raw produce at harvest-glut prices while leaving the real wealth in cold storage, processing, logistics, insurance, agri-finance, and cross-border trade on the table.
+            </p>
+            <p className="text-sm sm:text-base text-amber-200 font-medium leading-relaxed">
+              KEYO changes that mindset through the joy of play. When you laugh over a deal card, protect your farm from drought, or ship Kenyan tea to Ghana under AfCFTA, you aren&apos;t just playing a game—you&apos;re discovering how Africa feeds itself and builds generational wealth.
+            </p>
+          </div>
+          <div className="lg:col-span-5 grid grid-cols-1 gap-3.5 text-xs">
+            <div className="rounded-2xl bg-white/10 border border-[#d4a23a]/30 p-4">
+              <div className="text-[#f3d27a] font-black text-sm">Beyond the Hoe</div>
+              <p className="text-emerald-100/85 mt-1">Agriculture isn&apos;t just tilling soil—it&apos;s farm architects, land surveyors, cold-chain fleets, agrovets, agri-lawyers, insurers, and exporters working as one ecosystem.</p>
+            </div>
+            <div className="rounded-2xl bg-white/10 border border-[#d4a23a]/30 p-4">
+              <div className="text-[#f3d27a] font-black text-sm">Africa Trading With Africa</div>
+              <p className="text-emerald-100/85 mt-1">Real ports, real airports, real customs permits, and PAPSS local-currency rails across all 54 countries—showing how continental trade actually works.</p>
+            </div>
+            <div className="rounded-2xl bg-white/10 border border-[#d4a23a]/30 p-4">
+              <div className="text-[#f3d27a] font-black text-sm">Learning That Feels Like Play</div>
+              <p className="text-emerald-100/85 mt-1">Zero boring textbooks. Make mistakes with play money, master income statements, and bring real confidence to your own agribusiness journey.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Authentic Circular KEYO Board Showcase */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-6">
         <div className="bg-white rounded-3xl border-2 border-[#d4a23a]/35 shadow-lg overflow-hidden grid lg:grid-cols-12 items-center">
           <div className="lg:col-span-6 h-full">
             <img
-              src="/keyo-family-night.webp"
-              alt="African family enjoying KEYO board game night together"
+              src="/keyo-tabletop.webp"
+              alt="Players enjoying the circular two-track KEYO agribusiness board game"
               className="w-full h-full object-cover min-h-[280px]"
             />
           </div>
@@ -128,12 +165,12 @@ export default async function HomePage() {
               Roll the Dice. Build an African Agribusiness Empire.
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Built for anyone with an interest in agriculture—from farmers, agripreneurs, students, and cooperative teams to friends and families—KEYO turns real value-chain investing and cross-border African trade into an engaging, competitive game.
+              Built for anyone with an interest in agriculture—from farmers, agripreneurs, students, and cooperative teams to friends and families—KEYO turns real value-chain investing and cross-border African trade into an engaging, competitive experience.
             </p>
             <div className="grid grid-cols-2 gap-3 text-xs pt-1">
               <div className="p-3 rounded-xl bg-[#f8f4ec] border border-[#d4a23a]/30">
-                <div className="font-black text-[#052017]">1. Pick Country &amp; Role</div>
-                <div className="text-slate-600 mt-0.5">Draw from 20 careers &amp; 54 African nations.</div>
+                <div className="font-black text-[#052017]">1. Pick Country &amp; Heritage Piece</div>
+                <div className="text-slate-600 mt-0.5">Choose from 6 unique wildlife/heritage pieces per country &amp; 20 careers—learning each other&apos;s culture as you play!</div>
               </div>
               <div className="p-3 rounded-xl bg-[#f8f4ec] border border-[#d4a23a]/30">
                 <div className="font-black text-[#052017]">2. Grow Cash Flow</div>
@@ -152,7 +189,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* Interactive Monopoly-Style Fanned Deck Cards Preview */}
+      {/* Interactive Fanned Deck Cards Preview */}
       <DeckPreviewStrip />
 
       {/* 8 Shifts Table */}

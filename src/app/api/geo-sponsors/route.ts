@@ -10,42 +10,68 @@ export async function GET(request: Request) {
   const countryCode = normalizeCountryCode(requested || vercelGeo || "KE");
 
   const supabase = createPublicSupabaseClient();
-  const assignments: Record<string, { brand: string; scope: string; products: string; lockedByExclusive: boolean }> = {};
+  const assignments: Record<
+    string,
+    {
+      brand: string;
+      scope: string;
+      adHeadline: string;
+      adDescription: string;
+      ctaUrl: string;
+      expiresAt: string | null;
+      contractTermYears: number;
+      lockedByExclusive: boolean;
+    }
+  > = {};
 
   if (supabase) {
+    const nowIso = new Date().toISOString();
     const { data } = await supabase
       .from("geo_sponsor_assignments")
-      .select("slot_id, country_code, active_brand, featured_products")
-      .in("country_code", [countryCode, "PAN_AFRICA", "CONTINENTAL_EXCLUSIVE"]);
+      .select("*")
+      .in("country_code", [countryCode, "PAN_AFRICA", "CONTINENTAL_EXCLUSIVE"])
+      .eq("is_active", true);
 
-    if (data) {
-      // Priority 3: Pan-African Standard fallback
-      for (const row of data.filter((r) => r.country_code === "PAN_AFRICA")) {
-        assignments[row.slot_id] = {
-          brand: row.active_brand,
-          scope: "PAN_AFRICA",
-          products: row.featured_products || "",
-          lockedByExclusive: false,
-        };
-      }
-      // Priority 2: National country winner
-      for (const row of data.filter((r) => r.country_code === countryCode)) {
-        assignments[row.slot_id] = {
-          brand: row.active_brand,
-          scope: countryCode,
-          products: row.featured_products || "",
-          lockedByExclusive: false,
-        };
-      }
-      // Priority 1: Continental Exclusive overrides everything across all 54 countries
-      for (const row of data.filter((r) => r.country_code === "CONTINENTAL_EXCLUSIVE")) {
-        assignments[row.slot_id] = {
-          brand: row.active_brand,
-          scope: "CONTINENTAL_EXCLUSIVE",
-          products: row.featured_products || "",
-          lockedByExclusive: true,
-        };
-      }
+    const validRows = (data || []).filter((r) => !r.expires_at || r.expires_at > nowIso);
+
+    // Priority 3: Pan-African Standard (visible in home/default country + every country with an available slot)
+    for (const row of validRows.filter((r) => r.country_code === "PAN_AFRICA")) {
+      assignments[row.slot_id] = {
+        brand: row.active_brand,
+        scope: "PAN_AFRICA",
+        adHeadline: row.ad_headline || "",
+        adDescription: row.ad_description || row.featured_products || "",
+        ctaUrl: row.cta_url || "",
+        expiresAt: row.expires_at || null,
+        contractTermYears: row.contract_term_years || 1,
+        lockedByExclusive: false,
+      };
+    }
+    // Priority 2: National country winner
+    for (const row of validRows.filter((r) => r.country_code === countryCode)) {
+      assignments[row.slot_id] = {
+        brand: row.active_brand,
+        scope: countryCode,
+        adHeadline: row.ad_headline || "",
+        adDescription: row.ad_description || row.featured_products || "",
+        ctaUrl: row.cta_url || "",
+        expiresAt: row.expires_at || null,
+        contractTermYears: row.contract_term_years || 1,
+        lockedByExclusive: false,
+      };
+    }
+    // Priority 1: Continental Exclusive overrides all 54 countries
+    for (const row of validRows.filter((r) => r.country_code === "CONTINENTAL_EXCLUSIVE")) {
+      assignments[row.slot_id] = {
+        brand: row.active_brand,
+        scope: "CONTINENTAL_EXCLUSIVE",
+        adHeadline: row.ad_headline || "",
+        adDescription: row.ad_description || row.featured_products || "",
+        ctaUrl: row.cta_url || "",
+        expiresAt: row.expires_at || null,
+        contractTermYears: row.contract_term_years || 1,
+        lockedByExclusive: true,
+      };
     }
   }
 
@@ -56,29 +82,21 @@ export async function GET(request: Request) {
     return {
       ...slot,
       activeBrand: active ? active.brand : slot.defaultBrand,
+      adHeadline: active?.adHeadline || "",
+      adDescription: active?.adDescription || slot.inGameMechanic,
+      ctaUrl: active?.ctaUrl || "",
+      expiresAt: active?.expiresAt || null,
+      contractTermYears: active?.contractTermYears || 1,
       isSponsored,
       lockedByExclusive: Boolean(active?.lockedByExclusive),
       sponsorScope: active ? active.scope : "DEFAULT",
       openForBidding: !active?.lockedByExclusive,
-      biddingInvite: active?.lockedByExclusive
-        ? `Exclusive Continental Partner: ${active.brand}`
-        : isSponsored
-        ? `Active in ${pricing.countryName}: ${active.brand} (Open to Outbid)`
-        : `${slot.defaultBrand} — Open for Bidding in ${pricing.countryName}`,
       pricing,
     };
   });
 
   return NextResponse.json(
-    {
-      detectedCountry: vercelGeo || "KE",
-      activeCountry: countryCode,
-      slots: resolvedSlots,
-    },
-    {
-      headers: {
-        "Cache-Control": "public, s-maxage=120, stale-while-revalidate=300",
-      },
-    }
+    { detectedCountry: vercelGeo || "KE", activeCountry: countryCode, slots: resolvedSlots },
+    { headers: { "Cache-Control": "public, s-maxage=120, stale-while-revalidate=300" } }
   );
 }

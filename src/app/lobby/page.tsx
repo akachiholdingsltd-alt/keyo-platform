@@ -2,21 +2,27 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import GlobalOnlineBar from "@/components/GlobalOnlineBar";
 import { AFRICAN_COUNTRIES, getCountry } from "@/lib/game/africa_trade";
+import { getPiecesForCountry } from "@/lib/game/tokens";
 import { DREAMS, PROFESSIONS, formatMoney, type RoleCategory } from "@/lib/game/data";
 
 export default function LobbyPage() {
   const router = useRouter();
   const [displayName, setDisplayName] = useState("Agri Investor");
   const [countryCode, setCountryCode] = useState("KE");
+  const [pieceIndex, setPieceIndex] = useState(0);
   const [professionId, setProfessionId] = useState(PROFESSIONS[0].id);
   const [dreamId, setDreamId] = useState(DREAMS[0].id);
   const [roleFilter, setRoleFilter] = useState<"all" | RoleCategory>("all");
   const [joinCode, setJoinCode] = useState("");
   const [creating, setCreating] = useState(false);
+  const [withBots, setWithBots] = useState(true);
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const selectedCountry = getCountry(countryCode);
+  const countryPieces = getPiecesForCountry(countryCode);
+  const selectedPiece = countryPieces[pieceIndex] || countryPieces[0];
   const visibleProfs =
     roleFilter === "all" ? PROFESSIONS : PROFESSIONS.filter((p) => p.cat === roleFilter);
 
@@ -40,7 +46,7 @@ export default function LobbyPage() {
       const data = await res.json();
       const code = data.roomCode || "SOLO01";
       router.push(
-        `/play/${code}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=0`
+        `/play/${code}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=0&bots=${withBots ? "1" : "0"}&piece=${encodeURIComponent(selectedPiece.icon)}&pieceName=${encodeURIComponent(selectedPiece.name)}`
       );
     } finally {
       setCreating(false);
@@ -63,12 +69,13 @@ export default function LobbyPage() {
       return;
     }
     router.push(
-      `/play/${cleaned}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=${data.seatIndex ?? 1}&pid=${encodeURIComponent(data.playerId || "")}`
+      `/play/${cleaned}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=${data.seatIndex ?? 1}&pid=${encodeURIComponent(data.playerId || "")}&piece=${encodeURIComponent(selectedPiece.icon)}&pieceName=${encodeURIComponent(selectedPiece.name)}`
     );
   }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <GlobalOnlineBar myName={displayName} myCountryCode={countryCode} />
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
           <div>
@@ -90,7 +97,7 @@ export default function LobbyPage() {
             />
             <select
               value={countryCode}
-              onChange={(e) => setCountryCode(e.target.value)}
+              onChange={(e) => { setCountryCode(e.target.value); setPieceIndex(0); }}
               aria-label="Select African Country"
               className="rounded-xl border border-[#d4a23a] bg-[#f8f4ec] px-3 py-2 text-sm font-bold text-[#052017]"
             >
@@ -100,6 +107,10 @@ export default function LobbyPage() {
                 </option>
               ))}
             </select>
+            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#052017] cursor-pointer">
+              <input type="checkbox" checked={withBots} onChange={(e) => setWithBots(e.target.checked)} className="accent-[#052017]" />
+              <span>+ 2 AI Rivals</span>
+            </label>
             <button
               type="button"
               onClick={drawRandom}
@@ -128,6 +139,41 @@ export default function LobbyPage() {
           </div>
           <div className="text-amber-200">
             <strong>Flagship Exports:</strong> {selectedCountry.exports.join(", ")}
+          </div>
+        </div>
+
+                {/* 6 Country-Unique Wildlife & Cultural Game Pieces */}
+        <div className="rounded-2xl bg-[#f8f4ec] border border-[#d4a23a]/40 p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#c2592c]">
+                Choose Your {selectedCountry.name} Game Piece (Up to 6 Players / Teams)
+              </h2>
+              <p className="text-[11px] text-slate-600">
+                Every African country has 6 unique wildlife &amp; cultural pieces—when players from different countries meet, you learn each other&apos;s heritage on the board.
+              </p>
+            </div>
+            <span className="text-xs font-bold text-[#052017] bg-white px-3 py-1 rounded-full border border-[#d4a23a]/40">
+              Selected: {selectedPiece.icon} {selectedPiece.name}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {countryPieces.map((pc, idx) => (
+              <button
+                key={pc.id}
+                type="button"
+                onClick={() => setPieceIndex(idx)}
+                className={`text-left p-2.5 rounded-xl border transition ${
+                  idx === pieceIndex
+                    ? "border-[#052017] bg-white ring-2 ring-[#d4a23a]"
+                    : "border-slate-200 bg-white/70 hover:border-[#d4a23a]"
+                }`}
+              >
+                <div className="text-2xl">{pc.icon}</div>
+                <div className="font-extrabold text-[11px] text-[#052017] mt-1 leading-tight">{pc.name}</div>
+                <div className="text-[10px] text-slate-500 mt-0.5 leading-snug">{pc.note}</div>
+              </button>
+            ))}
           </div>
         </div>
 

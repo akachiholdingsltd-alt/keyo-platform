@@ -8,11 +8,12 @@ interface Props {
   players: PlayerState[];
   activePlayerId: string;
   bankBrand: string;
+  pieceIcons?: Record<string, string>;
 }
 
 const TOKEN_COLORS = ["#f59e0b", "#38bdf8", "#f43f5e", "#a855f7", "#22c55e", "#fb923c"];
 
-export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand }: Props) {
+export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand, pieceIcons = {} }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
 
@@ -184,13 +185,21 @@ export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand }: 
           ctx.stroke();
         }
 
+        const tokR = isActive ? tileR * 0.68 : tileR * 0.54;
         ctx.beginPath();
-        ctx.arc(x, y, isActive ? tileR * 0.56 : tileR * 0.44, 0, Math.PI * 2);
+        ctx.arc(x, y, tokR, 0, Math.PI * 2);
         ctx.fillStyle = TOKEN_COLORS[idx % TOKEN_COLORS.length];
         ctx.fill();
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
+        const icon = pieceIcons[p.id];
+        if (icon) {
+          ctx.font = `${Math.max(11, Math.round(tokR * 1.15))}px sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(icon, x, y + 1);
+        }
       });
 
       // Center Hub Medallion with Official KEYO Logo
@@ -237,7 +246,7 @@ export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand }: 
     draw();
     window.addEventListener("resize", draw);
     return () => window.removeEventListener("resize", draw);
-  }, [players, activePlayerId, bankBrand]);
+  }, [players, activePlayerId, bankBrand, pieceIcons]);
 
   return (
     <div className="relative w-full aspect-square max-h-[620px] mx-auto rounded-2xl overflow-hidden shadow-xl border-2 border-[#d4a23a]/50">
