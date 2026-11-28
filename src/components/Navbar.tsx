@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { DEFAULT_PLATFORM_SETTINGS, type PlatformSettings } from "@/lib/game/data";
 
 const NAV_ITEMS = [
@@ -14,39 +14,36 @@ const NAV_ITEMS = [
   { href: "/admin", label: "Admin" },
 ];
 
-export default function Navbar() {
+export default function Navbar({ initialSettings }: { initialSettings?: PlatformSettings }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-  const [settings, setSettings] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
-
-  useEffect(() => {
-    fetch("/api/admin/settings")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.settings) setSettings(d.settings);
-      })
-      .catch(() => {});
-  }, []);
+  const settings = initialSettings ?? DEFAULT_PLATFORM_SETTINGS;
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
-      <div className="bg-emerald-950 text-emerald-50 text-xs py-1.5 px-4">
+    <header className="sticky top-0 z-40 bg-[#052017] text-white shadow-md">
+      <div className="bg-[#03140e] text-emerald-100/90 text-xs py-1.5 px-4 border-b border-amber-500/20">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>{settings.announcement_text}</span>
-          <span className="text-amber-300 font-semibold">
+          <span className="text-[#f3d27a] font-semibold">
             {settings.community_impact_pct}% of revenue funds {settings.community_fund_name}
           </span>
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-emerald-900 text-amber-400 flex items-center justify-center font-black text-lg">
-            {settings.site_title.slice(0, 1).toUpperCase()}
-          </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-18 py-2.5 flex items-center justify-between gap-4">
+        <Link href="/" className="flex items-center gap-3 group">
+          <img
+            src="/keyo-logo.webp"
+            alt="KEYO — The Agribusiness Wealth Game"
+            className="w-12 h-12 rounded-xl object-cover border border-[#d4a23a]/50 shadow-sm group-hover:border-[#f3d27a] transition"
+          />
           <div>
-            <div className="font-extrabold text-lg text-emerald-950 leading-none">{settings.site_title}</div>
-            <div className="text-[11px] font-medium text-slate-500">Agribusiness Wealth &amp; Game</div>
+            <div className="font-black text-xl tracking-widest text-[#f3d27a] leading-none">
+              {settings.site_title}
+            </div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-200/80 mt-0.5">
+              The Agribusiness Wealth Game
+            </div>
           </div>
         </Link>
 
@@ -57,8 +54,10 @@ export default function Navbar() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`px-3 py-2 rounded-lg text-sm font-semibold transition ${
-                  active ? "bg-emerald-900 text-white" : "text-slate-700 hover:bg-slate-100"
+                className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition ${
+                  active
+                    ? "bg-[#d4a23a] text-[#052017] font-extrabold shadow-sm"
+                    : "text-emerald-100 hover:bg-white/10 hover:text-[#f3d27a]"
                 }`}
               >
                 {item.label}
@@ -70,20 +69,20 @@ export default function Navbar() {
         <div className="flex items-center gap-2">
           <Link
             href="/login"
-            className="hidden sm:inline-flex px-3.5 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition"
+            className="hidden sm:inline-flex px-3.5 py-2 rounded-lg border border-[#d4a23a]/40 text-sm font-semibold text-[#f3d27a] hover:bg-white/10 transition"
           >
             Sign In
           </Link>
           <Link
             href="/lobby"
-            className="hidden sm:inline-flex px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-emerald-950 font-bold text-sm transition"
+            className="hidden sm:inline-flex px-4 py-2 rounded-lg bg-gradient-to-r from-[#d4a23a] to-[#c2592c] hover:brightness-110 text-white font-extrabold text-sm shadow transition"
           >
             Play Now
           </Link>
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
-            className="md:hidden px-3 py-2 rounded-lg border border-slate-200 text-xs font-bold"
+            className="md:hidden px-3 py-2 rounded-lg border border-[#d4a23a]/40 text-xs font-bold text-[#f3d27a]"
           >
             {open ? "Close" : "Menu"}
           </button>
@@ -91,13 +90,13 @@ export default function Navbar() {
       </div>
 
       {open && (
-        <div className="md:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-1">
+        <div className="md:hidden border-t border-amber-500/20 bg-[#052017] px-4 py-3 space-y-1">
           {NAV_ITEMS.map((item) => (
             <Link
               key={item.href}
               href={item.href}
               onClick={() => setOpen(false)}
-              className="block px-3 py-2 rounded-lg text-sm font-semibold text-slate-800 hover:bg-emerald-50"
+              className="block px-3 py-2 rounded-lg text-sm font-semibold text-emerald-100 hover:bg-white/10"
             >
               {item.label}
             </Link>
@@ -105,12 +104,14 @@ export default function Navbar() {
           <Link
             href="/login"
             onClick={() => setOpen(false)}
-            className="block px-3 py-2 rounded-lg text-sm font-semibold text-emerald-900 hover:bg-emerald-50"
+            className="block px-3 py-2 rounded-lg text-sm font-semibold text-[#f3d27a] hover:bg-white/10"
           >
             Sign In (Magic Link)
           </Link>
         </div>
       )}
+
+      <div className="african-ribbon" />
     </header>
   );
 }

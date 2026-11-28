@@ -2,7 +2,40 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --keyo-obsidian: #052017;
+  --keyo-emerald: #0b3b2c;
+  --keyo-gold: #d4a23a;
+  --keyo-gold-light: #f3d27a;
+  --keyo-terracotta: #c2592c;
+  --keyo-ivory: #f8f4ec;
+}
+
 body {
-  background-color: #fafaf7;
-  color: #0f172a;
+  background-color: var(--keyo-ivory);
+  color: #111c17;
+}
+
+/* Signature geometric African mudcloth/kente-inspired woven accent ribbon */
+.african-ribbon {
+  height: 6px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    #d4a23a 0px,
+    #d4a23a 16px,
+    #c2592c 16px,
+    #c2592c 28px,
+    #052017 28px,
+    #052017 36px,
+    #f3d27a 36px,
+    #f3d27a 44px,
+    #0b3b2c 44px,
+    #0b3b2c 56px
+  );
+}
+
+.keyo-gold-text {
+  background: linear-gradient(135deg, #f5d887 0%, #d4a23a 55%, #c2592c 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }

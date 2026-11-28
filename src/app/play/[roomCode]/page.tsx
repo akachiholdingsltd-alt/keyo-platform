@@ -1,8 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import KeyoBoardCanvas from "@/components/KeyoBoardCanvas";
+import {
+  AFRICAN_COUNTRIES,
+  MACRO_CYCLES,
+  REALISM_CRISES,
+  getCountry,
+  resolveTradeCorridor,
+  type RealismCrisis,
+} from "@/lib/game/africa_trade";
 import {
   BIG_DEALS,
   DOODADS,
@@ -29,62 +37,13 @@ type ActiveModal =
   | null
   | { kind: "opportunity_choice" }
   | { kind: "deal"; deal: DealCard }
+  | { kind: "crisis"; crisis: RealismCrisis; nextState: PlayerState }
   | { kind: "info"; title: string; body: string; actionLabel?: string; onConfirm?: () => void };
 
 interface ChatMsg {
   id: string;
   sender_name: string;
   message: string;
-  created_at: string;
-}
-
-interface RoomPlayerRow {
-  id: string;
-  display_name: string;
-  seat_index: number;
-  profession_id: string;
-  dream_id: string;
-  track: "inner" | "outer";
-  board_position: number;
-  cash: number;
-  salary: number;
-  taxes: number;
-  base_expenses: number;
-  children: number;
-  child_cost: number;
-  insured: boolean;
-  legal_retainer: boolean;
-  charity_turns: number;
-  assets: PlayerState["assets"];
-  liabilities: PlayerState["liabilities"];
-  ft_base_income: number;
-  ft_added_income: number;
-  is_winner: boolean;
-}
-
-function mapRowToPlayer(r: RoomPlayerRow): PlayerState {
-  return {
-    id: r.id,
-    displayName: r.display_name,
-    professionId: r.profession_id,
-    dreamId: r.dream_id,
-    track: r.track,
-    boardPosition: r.board_position,
-    cash: Number(r.cash) || 0,
-    salary: Number(r.salary) || 0,
-    taxes: Number(r.taxes) || 0,
-    baseExpenses: Number(r.base_expenses) || 0,
-    children: Number(r.children) || 0,
-    childCost: Number(r.child_cost) || 10000,
-    insured: Boolean(r.insured),
-    legalRetainer: Boolean(r.legal_retainer),
-    charityTurns: Number(r.charity_turns) || 0,
-    assets: Array.isArray(r.assets) ? r.assets : [],
-    liabilities: Array.isArray(r.liabilities) ? r.liabilities : [],
-    ftBaseIncome: Number(r.ft_base_income) || 0,
-    ftAddedIncome: Number(r.ft_added_income) || 0,
-    isWinner: Boolean(r.is_winner),
-  };
 }
 
 export default function PlayRoomPage() {
@@ -92,34 +51,47 @@ export default function PlayRoomPage() {
   const search = useSearchParams();
   const roomCode = (params?.roomCode || "SOLO01").toUpperCase();
   const mySeat = Number(search.get("seat") || "0");
-  const myPid = search.get("pid") || "";
+  const myCountryCode = (search.get("country") || "KE").toUpperCase();
+  const myCountry = getCountry(myCountryCode);
 
   const initialPlayer = useMemo(() => {
     const profId = search.get("prof") || PROFESSIONS[0].id;
     const dreamId = search.get("dream") || DREAMS[0].id;
     const name = search.get("name") || "Agri Investor";
-    return createPlayerState(myPid || "local_p1", name, profId, dreamId);
-  }, [search, myPid]);
+    return createPlayerState("local_p1", name, profId, dreamId);
+  }, [search]);
 
-  const [roomId, setRoomId] = useState<string | null>(null);
   const [players, setPlayers] = useState<PlayerState[]>([initialPlayer]);
   const [currentTurnIndex, setCurrentTurnIndex] = useState(0);
   const [bankBrand, setBankBrand] = useState("Keyo Bank");
   const [turn, setTurn] = useState(1);
   const [lastDice, setLastDice] = useState<string>("—");
+  const [agronomistPlan, setAgronomistPlan] = useState(false);
+  const [coopMember, setCoopMember] = useState(false);
   const [logs, setLogs] = useState<string[]>([
-    `Entered room ${roomCode}. Invite up to 5 friends with code ${roomCode}!`,
+    `Entered Room ${roomCode} representing ${myCountry.name} (${myCountry.bloc}).`,
   ]);
   const [modal, setModal] = useState<ActiveModal>(null);
   const [bankOpen, setBankOpen] = useState(false);
+
+  // AfCFTA 54-Country Cross-Border Trade Desk Modal State
+  const [tradeOpen, setTradeOpen] = useState(false);
+  const [destCode, setDestCode] = useState(myCountryCode === "KE" ? "GH" : "KE");
+  const [selectedExport, setSelectedExport] = useState(myCountry.exports[0] || "Processed Tea");
+  const [selectedMode, setSelectedMode] = useState<"air" | "sea" | "road">("air");
+  const [usePapss, setUsePapss] = useState(true);
+
+  // Ephemeral Realtime Broadcast Chat (Zero DB storage bloat!)
   const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [copied, setCopied] = useState(false);
+  const broadcastRef = useRef<ReturnType<NonNullable<ReturnType<typeof createClient>>["channel"]> | null>(null);
 
   const myPlayer = players[mySeat] || players[0];
   const isMyTurn = players.length <= 1 || currentTurnIndex % players.length === mySeat;
+  const activeMacro = MACRO_CYCLES[Math.floor((turn - 1) / 4) % MACRO_CYCLES.length];
+  const corridor = useMemo(() => resolveTradeCorridor(myCountryCode, destCode), [myCountryCode, destCode]);
 
-  // Load room, seated players, active bank brand, chat history & subscribe to Realtime
   useEffect(() => {
     const supabase = createClient();
     if (!supabase) return;
@@ -133,103 +105,46 @@ export default function PlayRoomPage() {
         if (data) setBankBrand(data.active_brand || data.default_brand || "Keyo Bank");
       });
 
-    let activeRoomId: string | null = null;
-
-    async function hydrateRoom() {
-      if (!supabase) return;
-      const { data: room } = await supabase
-        .from("game_rooms")
-        .select("*")
-        .eq("room_code", roomCode)
-        .maybeSingle();
-
-      if (!room) return;
-      activeRoomId = room.id;
-      setRoomId(room.id);
-      setCurrentTurnIndex(room.current_turn_index || 0);
-      setTurn(room.turn_number || 1);
-
-      const [{ data: rpRows }, { data: msgs }] = await Promise.all([
-        supabase.from("room_players").select("*").eq("room_id", room.id).order("seat_index", { ascending: true }),
-        supabase.from("room_messages").select("*").eq("room_id", room.id).order("created_at", { ascending: true }).limit(50),
-      ]);
-
-      if (rpRows && rpRows.length > 0) {
-        setPlayers(rpRows.map((r) => mapRowToPlayer(r as RoomPlayerRow)));
-      }
-      if (msgs) setChatMsgs(msgs as ChatMsg[]);
-    }
-
-    hydrateRoom();
-
     const channel = supabase
-      .channel(`keyo_room:${roomCode}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "room_players" }, () => {
-        hydrateRoom();
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "game_rooms" }, () => {
-        hydrateRoom();
-      })
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "room_messages" }, (payload) => {
-        const m = payload.new as ChatMsg & { room_id?: string };
-        if (!activeRoomId || m.room_id === activeRoomId) {
-          setChatMsgs((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+      .channel(`keyo_broadcast:${roomCode}`, { config: { broadcast: { self: true } } })
+      .on("broadcast", { event: "chat" }, ({ payload }) => {
+        if (payload?.message) {
+          setChatMsgs((prev) => [...prev.slice(-40), payload as ChatMsg]);
         }
       })
       .subscribe();
 
+    broadcastRef.current = channel;
     return () => {
       supabase.removeChannel(channel);
+      broadcastRef.current = null;
     };
   }, [roomCode]);
 
   const prof = PROFESSIONS.find((p) => p.id === myPlayer.professionId) ?? PROFESSIONS[0];
   const dream = DREAMS.find((d) => d.id === myPlayer.dreamId) ?? DREAMS[0];
-  const fin = computeFinances(myPlayer);
+  const baseFin = computeFinances(myPlayer);
+
+  // Apply live Season & Macro multiplier to passive income + extra shields
+  const macroAdjustedPassive = myPlayer.assets.reduce((sum, a) => {
+    const mult = activeMacro.cashflowMultiplier(a.assetType, myPlayer.insured, coopMember);
+    return sum + Math.round(a.cashflow * mult);
+  }, 0);
+  const extraShieldCost = (agronomistPlan ? 3500 : 0) + (coopMember ? 3000 : 0);
+  const totalExpenses = baseFin.totalExpenses + extraShieldCost;
+  const totalIncome = myPlayer.salary + macroAdjustedPassive;
+  const monthlyCashFlow = totalIncome - totalExpenses;
 
   function pushLog(msg: string) {
-    setLogs((prev) => [`T${turn}: ${msg}`, ...prev].slice(0, 30));
-  }
-
-  async function syncPlayerToDb(updated: PlayerState, advanceTurn: boolean) {
-    setPlayers((prev) => prev.map((p, idx) => (idx === mySeat ? updated : p)));
-    const nextTurnIdx = advanceTurn ? (currentTurnIndex + 1) % Math.max(1, players.length) : currentTurnIndex;
-    if (advanceTurn) setCurrentTurnIndex(nextTurnIdx);
-
-    const supabase = createClient();
-    if (!supabase || !roomId) return;
-
-    await supabase
-      .from("room_players")
-      .update({
-        track: updated.track,
-        board_position: updated.boardPosition,
-        cash: updated.cash,
-        children: updated.children,
-        insured: updated.insured,
-        legal_retainer: updated.legalRetainer,
-        charity_turns: updated.charityTurns,
-        assets: updated.assets,
-        liabilities: updated.liabilities,
-        ft_base_income: updated.ftBaseIncome,
-        ft_added_income: updated.ftAddedIncome,
-        is_winner: updated.isWinner,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("room_id", roomId)
-      .eq("seat_index", mySeat);
-
-    if (advanceTurn) {
-      await supabase
-        .from("game_rooms")
-        .update({ current_turn_index: nextTurnIdx, turn_number: turn + 1 })
-        .eq("id", roomId);
-    }
+    setLogs((prev) => [`T${turn}: ${msg}`, ...prev].slice(0, 35));
   }
 
   function commitPlayer(updated: PlayerState, advanceTurn = false) {
     const prog = evaluateProgression(updated);
-    syncPlayerToDb(prog.next, advanceTurn);
+    setPlayers((prev) => prev.map((p, idx) => (idx === mySeat ? prog.next : p)));
+    if (advanceTurn) {
+      setCurrentTurnIndex((i) => (i + 1) % Math.max(1, players.length));
+    }
     if (prog.promotedToFastTrack) {
       pushLog(`ESCAPED SUBSISTENCE TRAP! Entered Agri-Tycoon Fast Track with ${formatMoney(prog.next.ftBaseIncome)} KEYO Day income.`);
     } else if (prog.wonByCashflow) {
@@ -247,7 +162,9 @@ export default function PlayRoomPage() {
     );
     setTurn((t) => t + 1);
     if (res.passedPayday) {
-      pushLog(`${myPlayer.track === "outer" ? "KEYO Harvest Day" : "Harvest Payday"}: +${formatMoney(res.paydayAmount)}`);
+      const adjustedPay = myPlayer.track === "outer" ? myPlayer.ftBaseIncome + myPlayer.ftAddedIncome : monthlyCashFlow;
+      res.next.cash = myPlayer.cash + adjustedPay;
+      pushLog(`${myPlayer.track === "outer" ? "KEYO Harvest Day" : "Harvest Payday"} (${activeMacro.seasonLabel}): +${formatMoney(adjustedPay)}`);
     }
 
     const sp = res.landedSpace;
@@ -256,6 +173,9 @@ export default function PlayRoomPage() {
 
     if (sp.type === "opportunity") {
       setModal({ kind: "opportunity_choice" });
+    } else if (sp.type === "downsized" || sp.type === "audit") {
+      const crisis = REALISM_CRISES[Math.floor(Math.random() * REALISM_CRISES.length)];
+      setModal({ kind: "crisis", crisis, nextState: res.next });
     } else if (sp.type === "doodad") {
       const dd = DOODADS[Math.floor(Math.random() * DOODADS.length)];
       setModal({
@@ -275,7 +195,7 @@ export default function PlayRoomPage() {
         setModal({
           kind: "info",
           title: `Market Shock: ${mc.title}`,
-          body: `${mc.desc} ${res.next.insured ? `Agri-Insurance cut cost to ${formatMoney(hit)}.` : `Cost: ${formatMoney(hit)}.`}`,
+          body: `${mc.desc} ${res.next.insured ? `Agri-Insurance reduced cost to ${formatMoney(hit)}.` : `Cost: ${formatMoney(hit)}.`}`,
           actionLabel: `Pay ${formatMoney(hit)}`,
           onConfirm: () => {
             commitPlayer({ ...res.next, cash: res.next.cash - hit }, true);
@@ -303,10 +223,7 @@ export default function PlayRoomPage() {
           actionLabel: match ? `Sell for ${formatMoney(sale)}` : "Continue",
           onConfirm: () => {
             if (match) {
-              commitPlayer(
-                { ...res.next, cash: res.next.cash + sale, assets: res.next.assets.filter((a) => a.id !== match.id) },
-                true
-              );
+              commitPlayer({ ...res.next, cash: res.next.cash + sale, assets: res.next.assets.filter((a) => a.id !== match.id) }, true);
               pushLog(`Sold ${match.title} for ${formatMoney(sale)}!`);
             } else {
               commitPlayer(res.next, true);
@@ -314,32 +231,6 @@ export default function PlayRoomPage() {
           },
         });
       }
-    } else if (sp.type === "downsized") {
-      const penalty = res.next.insured ? Math.round(fin.totalExpenses * 0.25) : fin.totalExpenses;
-      setModal({
-        kind: "info",
-        title: res.next.insured ? "Climate Shock Covered by Agri-Insurance" : "Climate / Market Shock",
-        body: res.next.insured
-          ? `Agri-Insurance absorbed 75% of the shock. Deductible: ${formatMoney(penalty)}.`
-          : `Uninsured climate shock costs one month of expenses (${formatMoney(penalty)}).`,
-        actionLabel: `Pay ${formatMoney(penalty)}`,
-        onConfirm: () => {
-          commitPlayer({ ...res.next, cash: res.next.cash - penalty }, true);
-          pushLog(`Climate Shock: -${formatMoney(penalty)}`);
-        },
-      });
-    } else if (sp.type === "audit") {
-      const penalty = res.next.legalRetainer ? 0 : 40000;
-      setModal({
-        kind: "info",
-        title: res.next.legalRetainer ? "Protected by Agri-Lawyer" : "Land & Contract Audit",
-        body: penalty === 0 ? "Your Agri-Lawyer resolved the land title review at zero cost." : `Missing survey/contract documentation cost ${formatMoney(penalty)}.`,
-        actionLabel: penalty ? `Pay ${formatMoney(penalty)}` : "Continue",
-        onConfirm: () => {
-          commitPlayer({ ...res.next, cash: res.next.cash - penalty }, true);
-          pushLog(penalty ? `Land Audit: -${formatMoney(penalty)}` : "Agri-Lawyer blocked audit (0 cost).");
-        },
-      });
     } else if (sp.type === "baby") {
       setModal({
         kind: "info",
@@ -373,7 +264,7 @@ export default function PlayRoomPage() {
       setModal({
         kind: "info",
         title: canWin ? `Your Dream: ${dream.name}` : "Outer Track Dream Tile",
-        body: canWin ? `You landed on your chosen Dream with enough capital (${formatMoney(dream.cost)})!` : "Keep building capital to buy your chosen Dream!",
+        body: canWin ? `You landed on your Dream with enough capital (${formatMoney(dream.cost)})!` : "Keep building capital to claim your Dream!",
         actionLabel: canWin ? "Buy Dream & WIN KEYO!" : "Continue",
         onConfirm: () => {
           if (canWin) {
@@ -387,34 +278,39 @@ export default function PlayRoomPage() {
     }
   }
 
-  async function handleSendChat(e: React.FormEvent) {
+  function executeAfCftaTrade() {
+    const opt = corridor.options.find((o) => o.mode === selectedMode);
+    if (!opt || !opt.available) return;
+    if (myPlayer.cash < opt.freightCostKes) {
+      pushLog(`Need ${formatMoney(opt.freightCostKes)} to dispatch ${selectedExport} via ${opt.label}.`);
+      return;
+    }
+    const grossSale = Math.round(opt.freightCostKes * (myPlayer.legalRetainer ? 1.85 : 1.55));
+    const settlementFee = usePapss ? Math.round(grossSale * 0.01) : Math.round(grossSale * 0.05);
+    const netProfit = grossSale - opt.freightCostKes - settlementFee;
+    commitPlayer({ ...myPlayer, cash: myPlayer.cash + netProfit });
+    pushLog(
+      `AfCFTA Export (${myCountry.code}→${corridor.dest.code}): Shipped ${selectedExport} via ${opt.mode.toUpperCase()} (${usePapss ? "PAPSS" : "USD Wire"}), net +${formatMoney(netProfit)}!`
+    );
+    setTradeOpen(false);
+  }
+
+  function handleSendChat(e: React.FormEvent) {
     e.preventDefault();
     const text = chatInput.trim();
     if (!text) return;
     setChatInput("");
-
-    const localMsg: ChatMsg = {
-      id: `local_${Date.now()}`,
-      sender_name: myPlayer.displayName,
-      message: text,
-      created_at: new Date().toISOString(),
-    };
-
-    const supabase = createClient();
-    if (supabase && roomId) {
-      await supabase.from("room_messages").insert({
-        room_id: roomId,
-        sender_name: myPlayer.displayName,
-        message: text,
-      });
+    const msg: ChatMsg = { id: `m_${Date.now()}`, sender_name: `${myPlayer.displayName} (${myCountry.code})`, message: text };
+    if (broadcastRef.current) {
+      broadcastRef.current.send({ type: "broadcast", event: "chat", payload: msg });
     } else {
-      setChatMsgs((prev) => [...prev, localMsg]);
+      setChatMsgs((prev) => [...prev, msg]);
     }
   }
 
   function copyInviteCode() {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
-      navigator.clipboard.writeText(`Join my KEYO Agribusiness Game! Room Code: ${roomCode} at ${window.location.origin}/lobby`).catch(() => {});
+      navigator.clipboard.writeText(`Join my KEYO Pan-African Game! Room Code: ${roomCode} at ${window.location.origin}/lobby`).catch(() => {});
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
@@ -425,10 +321,7 @@ export default function PlayRoomPage() {
     commitPlayer({
       ...myPlayer,
       cash: myPlayer.cash + amount,
-      liabilities: [
-        ...myPlayer.liabilities,
-        { id: `bank_${Date.now()}`, name: `${bankBrand} Agri Loan`, balance: amount, monthly: Math.round(amount * 0.1) },
-      ],
+      liabilities: [...myPlayer.liabilities, { id: `bank_${Date.now()}`, name: `${bankBrand} Agri Loan`, balance: amount, monthly: Math.round(amount * 0.1) }],
     });
     pushLog(`Borrowed ${formatMoney(amount)} from ${bankBrand}.`);
   }
@@ -436,97 +329,106 @@ export default function PlayRoomPage() {
   function repayLiability(id: string) {
     const liab = myPlayer.liabilities.find((l) => l.id === id);
     if (!liab || myPlayer.cash < liab.balance) return;
-    commitPlayer({
-      ...myPlayer,
-      cash: myPlayer.cash - liab.balance,
-      liabilities: myPlayer.liabilities.filter((l) => l.id !== id),
-    });
+    commitPlayer({ ...myPlayer, cash: myPlayer.cash - liab.balance, liabilities: myPlayer.liabilities.filter((l) => l.id !== id) });
     pushLog(`Paid off ${liab.name} (${formatMoney(liab.balance)}).`);
   }
 
   const pct =
     myPlayer.track === "inner"
-      ? Math.min(100, Math.round((fin.passiveIncome / Math.max(1, fin.totalExpenses)) * 100))
+      ? Math.min(100, Math.round((macroAdjustedPassive / Math.max(1, totalExpenses)) * 100))
       : Math.min(100, Math.round((myPlayer.ftAddedIncome / FAST_TRACK_WIN_INCREMENT) * 100));
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-      {/* HUD */}
-      <div className="bg-emerald-950 text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-4">
+      {/* Top HUD */}
+      <div className="bg-[#052017] text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 border border-[#d4a23a]/35">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-extrabold text-lg">{myPlayer.displayName} — {prof.name}</span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-400 text-emerald-950">
-              Room {roomCode}
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#d4a23a] text-[#052017]">
+              {myCountry.name} ({myCountry.currency})
             </span>
-            <button
-              type="button"
-              onClick={copyInviteCode}
-              className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white/15 hover:bg-white/25 text-white"
-            >
-              {copied ? "Invite Copied!" : "Copy Invite"}
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/15">Room {roomCode}</span>
+            <button type="button" onClick={copyInviteCode} className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#c2592c] hover:brightness-110">
+              {copied ? "Copied!" : "Copy Invite"}
             </button>
           </div>
           <div className="text-xs text-emerald-200 mt-0.5">
-            Dream: <strong>{dream.name}</strong> &bull; {myPlayer.track === "outer" ? "Agri-Tycoon Fast Track" : "Subsistence Track"} &bull; Turn {turn}
+            Dream: <strong>{dream.name}</strong> &bull; Turn {turn}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setBankOpen(true)} className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-xs font-bold">
+          <button type="button" onClick={() => setTradeOpen(true)} className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d4a23a] to-[#c2592c] text-white text-xs font-extrabold shadow">
+            AfCFTA Trade Desk (54 Countries)
+          </button>
+          <button type="button" onClick={() => setBankOpen(true)} className="px-3.5 py-2 rounded-xl bg-[#0b3b2c] border border-[#d4a23a]/40 text-[#f3d27a] text-xs font-bold">
             {bankBrand} Desk
-          </button>
-          <button
-            type="button"
-            onClick={() => commitPlayer({ ...myPlayer, insured: myPlayer.professionId === "insurer" ? true : !myPlayer.insured })}
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold"
-          >
-            Agri-Insurance: {myPlayer.insured ? "ON" : "OFF"}
-          </button>
-          <button
-            type="button"
-            onClick={() => commitPlayer({ ...myPlayer, legalRetainer: myPlayer.professionId === "lawyer" ? true : !myPlayer.legalRetainer })}
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold"
-          >
-            Agri-Lawyer: {myPlayer.legalRetainer ? "ON" : "OFF"}
           </button>
         </div>
       </div>
 
-      {/* Multiplayer Roster Strip */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-extrabold uppercase text-slate-500 mr-1">Players ({players.length}/6):</span>
-        {players.map((p, idx) => {
-          const isActive = idx === currentTurnIndex % Math.max(1, players.length);
-          const pFin = computeFinances(p);
-          return (
-            <div
-              key={p.id + idx}
-              className={`px-3 py-1.5 rounded-xl border flex items-center gap-2 ${
-                isActive ? "border-amber-500 bg-amber-50 font-bold" : "border-slate-200 bg-slate-50"
-              }`}
-            >
-              <span>{isActive ? "▶ " : ""}{p.displayName}</span>
-              <span className="text-emerald-800">{formatMoney(p.cash)}</span>
-              <span className="text-[10px] text-slate-500">Passive: {formatMoney(pFin.passiveIncome)}</span>
-            </div>
-          );
-        })}
+      {/* Live Season & Macro World Ticker */}
+      <div className="bg-amber-50 border border-[#d4a23a]/50 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="px-2.5 py-0.5 rounded-full bg-[#c2592c] text-white font-extrabold uppercase text-[10px]">
+            {activeMacro.seasonLabel}
+          </span>
+          <strong className="text-[#052017]">{activeMacro.title}:</strong>
+          <span className="text-slate-700">{activeMacro.summary}</span>
+        </div>
+        <div className="flex gap-3 font-bold text-[#052017]">
+          <span>Fuel: {activeMacro.fuelIndex}</span>
+          <span>Inputs: {activeMacro.inputIndex}</span>
+        </div>
+      </div>
+
+      {/* 4 Value-Chain Shields Bar */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-extrabold uppercase text-slate-500 mr-1">Value-Chain Shields:</span>
+        <button
+          type="button"
+          onClick={() => commitPlayer({ ...myPlayer, insured: myPlayer.professionId === "insurer" ? true : !myPlayer.insured })}
+          className={`px-3 py-1.5 rounded-xl font-bold border ${myPlayer.insured ? "bg-emerald-900 text-white border-emerald-900" : "bg-slate-50 text-slate-700 border-slate-200"}`}
+        >
+          Agri-Insurance: {myPlayer.insured ? "ON" : "OFF"}
+        </button>
+        <button
+          type="button"
+          onClick={() => commitPlayer({ ...myPlayer, legalRetainer: myPlayer.professionId === "lawyer" ? true : !myPlayer.legalRetainer })}
+          className={`px-3 py-1.5 rounded-xl font-bold border ${myPlayer.legalRetainer ? "bg-emerald-900 text-white border-emerald-900" : "bg-slate-50 text-slate-700 border-slate-200"}`}
+        >
+          Agri-Lawyer: {myPlayer.legalRetainer ? "ON" : "OFF"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setAgronomistPlan((v) => !v)}
+          className={`px-3 py-1.5 rounded-xl font-bold border ${agronomistPlan ? "bg-emerald-900 text-white border-emerald-900" : "bg-slate-50 text-slate-700 border-slate-200"}`}
+        >
+          Agronomist Plan: {agronomistPlan ? "ON" : "OFF"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setCoopMember((v) => !v)}
+          className={`px-3 py-1.5 rounded-xl font-bold border ${coopMember ? "bg-emerald-900 text-white border-emerald-900" : "bg-slate-50 text-slate-700 border-slate-200"}`}
+        >
+          Cooperative / SACCO: {coopMember ? "ON" : "OFF"}
+        </button>
       </div>
 
       <div className="grid lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-7 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <KeyoBoardCanvas players={players} activePlayerId={players[currentTurnIndex % Math.max(1, players.length)]?.id || myPlayer.id} bankBrand={bankBrand} />
+            <KeyoBoardCanvas players={players} activePlayerId={myPlayer.id} bankBrand={bankBrand} />
             <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-slate-600">
                 <div className="font-bold text-slate-900 text-sm">Last Roll: {lastDice}</div>
-                <div>{isMyTurn ? "Your turn! Roll to advance." : `Waiting for ${players[currentTurnIndex % players.length]?.displayName}'s turn...`}</div>
+                <div>{isMyTurn ? "Roll to move along the African value chain." : "Waiting for opponent turn..."}</div>
               </div>
               <button
                 type="button"
                 disabled={myPlayer.isWinner || Boolean(modal) || !isMyTurn}
                 onClick={() => handleRoll(myPlayer.track === "outer" ? 2 : 1)}
-                className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-emerald-950 font-extrabold text-sm disabled:opacity-50"
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#d4a23a] to-[#c2592c] text-white font-extrabold text-sm disabled:opacity-50"
               >
                 {myPlayer.track === "outer" ? "Roll 2 Dice (Fast Track)" : "Roll Dice"}
               </button>
@@ -534,7 +436,7 @@ export default function PlayRoomPage() {
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <h2 className="text-xs font-extrabold uppercase text-slate-500 mb-2">Room Activity Log</h2>
+            <h2 className="text-xs font-extrabold uppercase text-slate-500 mb-2">Activity Log</h2>
             <div className="space-y-1 max-h-36 overflow-y-auto text-xs text-slate-700">
               {logs.map((l, i) => (
                 <div key={i} className="py-0.5 border-b border-slate-50">{l}</div>
@@ -548,12 +450,12 @@ export default function PlayRoomPage() {
             <div className="flex justify-between">
               <div>
                 <div className="text-xs font-bold uppercase text-slate-500">Cash on Hand</div>
-                <div className="text-2xl font-black text-emerald-900">{formatMoney(myPlayer.cash)}</div>
+                <div className="text-2xl font-black text-[#052017]">{formatMoney(myPlayer.cash)}</div>
               </div>
               <div className="text-right">
                 <div className="text-xs font-bold uppercase text-slate-500">Monthly Cash Flow</div>
-                <div className="text-xl font-black text-amber-600">
-                  {formatMoney(myPlayer.track === "outer" ? myPlayer.ftBaseIncome + myPlayer.ftAddedIncome : fin.monthlyCashFlow)}
+                <div className="text-xl font-black text-[#c2592c]">
+                  {formatMoney(myPlayer.track === "outer" ? myPlayer.ftBaseIncome + myPlayer.ftAddedIncome : monthlyCashFlow)}
                 </div>
               </div>
             </div>
@@ -563,102 +465,112 @@ export default function PlayRoomPage() {
                 <span className="font-bold text-emerald-800">{pct}%</span>
               </div>
               <div className="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
-                <div className="h-full bg-gradient-to-r from-emerald-600 to-amber-500" style={{ width: `${pct}%` }} />
+                <div className="h-full bg-gradient-to-r from-[#0b3b2c] via-[#d4a23a] to-[#c2592c]" style={{ width: `${pct}%` }} />
               </div>
             </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2 text-xs">
-            <h2 className="font-extrabold uppercase text-slate-500">Income Statement</h2>
+            <h2 className="font-extrabold uppercase text-slate-500">Income Statement (Macro-Adjusted)</h2>
             <div className="grid grid-cols-2 gap-2">
               <div className="p-2.5 rounded-xl bg-emerald-50">Salary: <strong>{formatMoney(myPlayer.salary)}</strong></div>
-              <div className="p-2.5 rounded-xl bg-amber-50">Passive: <strong>{formatMoney(fin.passiveIncome)}</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50">Total Inc: <strong>{formatMoney(fin.totalIncome)}</strong></div>
-              <div className="p-2.5 rounded-xl bg-rose-50">Total Exp: <strong className="text-rose-800">{formatMoney(fin.totalExpenses)}</strong></div>
+              <div className="p-2.5 rounded-xl bg-amber-50">Passive: <strong>{formatMoney(macroAdjustedPassive)}</strong></div>
+              <div className="p-2.5 rounded-xl bg-slate-50">Total Inc: <strong>{formatMoney(totalIncome)}</strong></div>
+              <div className="p-2.5 rounded-xl bg-rose-50">Total Exp: <strong className="text-rose-800">{formatMoney(totalExpenses)}</strong></div>
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2 text-xs">
-            <h2 className="font-extrabold uppercase text-slate-500">Assets ({myPlayer.assets.length}) &amp; Liabilities ({myPlayer.liabilities.length})</h2>
-            <div className="space-y-1 max-h-28 overflow-y-auto">
-              {myPlayer.assets.length === 0 ? (
-                <div className="text-slate-400 italic">No assets yet—land on Opportunity tiles to invest.</div>
-              ) : (
-                myPlayer.assets.map((a) => (
-                  <div key={a.id} className="flex justify-between p-1.5 rounded-lg bg-emerald-50">
-                    <span className="font-bold">{a.title}</span>
-                    <span className="font-extrabold text-emerald-800">+{formatMoney(a.cashflow)}/mo</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Live In-Room Multiplayer Chat */}
+          {/* Ephemeral Realtime Broadcast Chat */}
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5 text-xs">
-            <h2 className="font-extrabold uppercase text-slate-500">Live Room Chat</h2>
+            <h2 className="font-extrabold uppercase text-slate-500">Live Room Chat (Zero-DB Broadcast)</h2>
             <div className="space-y-1.5 max-h-36 overflow-y-auto bg-slate-50 rounded-xl p-2.5">
               {chatMsgs.length === 0 ? (
-                <div className="text-slate-400 italic">Say hello or negotiate deals with players in Room {roomCode}...</div>
+                <div className="text-slate-400 italic">Negotiate AfCFTA trades with players across Africa...</div>
               ) : (
                 chatMsgs.map((m) => (
                   <div key={m.id}>
-                    <strong className="text-emerald-900">{m.sender_name}:</strong>{" "}
-                    <span className="text-slate-700">{m.message}</span>
+                    <strong className="text-[#052017]">{m.sender_name}:</strong> {m.message}
                   </div>
                 ))
               )}
             </div>
             <form onSubmit={handleSendChat} className="flex gap-2">
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Message room..."
-                className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
-              />
-              <button type="submit" className="px-3.5 py-1.5 rounded-xl bg-emerald-900 text-white font-bold">
-                Send
-              </button>
+              <input type="text" value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Message room..." className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs" />
+              <button type="submit" className="px-3.5 py-1.5 rounded-xl bg-[#052017] text-[#f3d27a] font-bold">Send</button>
             </form>
           </div>
         </div>
       </div>
 
-      {/* Event Modal */}
+      {/* Choice-Based Crisis / Deal / Info Modals */}
       {modal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
+            {modal.kind === "crisis" && (
+              <>
+                <div className="bg-[#c2592c] text-white px-5 py-4">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-200">{modal.crisis.category}</div>
+                  <div className="font-black text-base">{modal.crisis.title}</div>
+                </div>
+                <div className="p-5 space-y-3 text-sm text-slate-700">
+                  <p>{modal.crisis.description(myCountry)}</p>
+                  <div className="space-y-2">
+                    {modal.crisis.choices.map((ch, idx) => {
+                      const hasShield =
+                        !ch.shieldRequired ||
+                        (ch.shieldRequired === "insured" && myPlayer.insured) ||
+                        (ch.shieldRequired === "legal" && myPlayer.legalRetainer) ||
+                        (ch.shieldRequired === "agronomist" && agronomistPlan) ||
+                        (ch.shieldRequired === "coop" && coopMember);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          disabled={!hasShield}
+                          onClick={() => {
+                            commitPlayer({ ...modal.nextState, cash: modal.nextState.cash - ch.costKes }, true);
+                            pushLog(`${modal.crisis.title}: ${ch.outcomeNote} (-${formatMoney(ch.costKes)})`);
+                            setModal(null);
+                          }}
+                          className={`w-full text-left p-3 rounded-xl border text-xs transition ${
+                            hasShield
+                              ? "border-[#052017] bg-[#f8f4ec] hover:bg-emerald-50"
+                              : "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                          }`}
+                        >
+                          <div className="font-extrabold flex justify-between">
+                            <span>{ch.label}</span>
+                            <span>{ch.costKes === 0 ? "FREE" : `-${formatMoney(ch.costKes)}`}</span>
+                          </div>
+                          <div className="text-[11px] mt-0.5">
+                            {hasShield ? ch.outcomeNote : `Requires active "${ch.shieldRequired}" shield in the top bar.`}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+
             {modal.kind === "opportunity_choice" && (
               <>
-                <div className="bg-emerald-900 text-white px-5 py-4 font-black">Choose Deal Deck (50 Deals)</div>
+                <div className="bg-[#052017] text-white px-5 py-4 font-black">Choose Deal Deck (50 Deals)</div>
                 <div className="p-5 text-sm text-slate-700 space-y-2">
-                  <p>Pick a Small Deal (28 options) or a Big Deal (22 options).</p>
+                  <p>Pick a Small Deal (28 options) or Big Deal (22 options).</p>
                   <p className="text-xs text-slate-500">Cash on hand: <strong>{formatMoney(myPlayer.cash)}</strong></p>
                 </div>
                 <div className="px-5 py-3 bg-slate-50 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setModal({ kind: "deal", deal: SMALL_DEALS[Math.floor(Math.random() * SMALL_DEALS.length)] })}
-                    className="px-4 py-2 rounded-xl bg-emerald-800 text-white text-xs font-bold"
-                  >
-                    Small Deal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModal({ kind: "deal", deal: BIG_DEALS[Math.floor(Math.random() * BIG_DEALS.length)] })}
-                    className="px-4 py-2 rounded-xl bg-amber-500 text-emerald-950 text-xs font-extrabold"
-                  >
-                    Big Deal
-                  </button>
+                  <button type="button" onClick={() => setModal({ kind: "deal", deal: SMALL_DEALS[Math.floor(Math.random() * SMALL_DEALS.length)] })} className="px-4 py-2 rounded-xl bg-[#052017] text-[#f3d27a] text-xs font-bold">Small Deal</button>
+                  <button type="button" onClick={() => setModal({ kind: "deal", deal: BIG_DEALS[Math.floor(Math.random() * BIG_DEALS.length)] })} className="px-4 py-2 rounded-xl bg-[#c2592c] text-white text-xs font-extrabold">Big Deal</button>
                 </div>
               </>
             )}
 
             {modal.kind === "deal" && (
               <>
-                <div className="bg-emerald-900 text-white px-5 py-4">
-                  <div className="text-[11px] text-amber-300 font-bold uppercase">{modal.deal.partner}</div>
+                <div className="bg-[#052017] text-white px-5 py-4">
+                  <div className="text-[11px] text-[#f3d27a] font-bold uppercase">{modal.deal.partner}</div>
                   <div className="font-black text-base">{modal.deal.title}</div>
                 </div>
                 <div className="p-5 text-sm text-slate-700 space-y-3">
@@ -670,16 +582,7 @@ export default function PlayRoomPage() {
                   </div>
                 </div>
                 <div className="px-5 py-3 bg-slate-50 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      commitPlayer(myPlayer, true);
-                      setModal(null);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-slate-200 text-xs font-bold"
-                  >
-                    Pass
-                  </button>
+                  <button type="button" onClick={() => { commitPlayer(myPlayer, true); setModal(null); }} className="px-4 py-2 rounded-xl bg-slate-200 text-xs font-bold">Pass</button>
                   <button
                     type="button"
                     onClick={() => {
@@ -688,7 +591,7 @@ export default function PlayRoomPage() {
                       pushLog(`Acquired ${modal.deal.title} (+${formatMoney(modal.deal.cashflow)}/mo).`);
                       setModal(null);
                     }}
-                    className="px-4 py-2 rounded-xl bg-emerald-900 text-white text-xs font-bold"
+                    className="px-4 py-2 rounded-xl bg-[#052017] text-[#f3d27a] text-xs font-bold"
                   >
                     {myPlayer.cash >= modal.deal.down ? "Buy Deal" : `${bankBrand} Finance & Buy`}
                   </button>
@@ -698,17 +601,10 @@ export default function PlayRoomPage() {
 
             {modal.kind === "info" && (
               <>
-                <div className="bg-emerald-900 text-white px-5 py-4 font-black">{modal.title}</div>
+                <div className="bg-[#052017] text-white px-5 py-4 font-black">{modal.title}</div>
                 <div className="p-5 text-sm text-slate-700">{modal.body}</div>
                 <div className="px-5 py-3 bg-slate-50 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (modal.onConfirm) modal.onConfirm();
-                      setModal(null);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-emerald-900 text-white text-xs font-bold"
-                  >
+                  <button type="button" onClick={() => { if (modal.onConfirm) modal.onConfirm(); setModal(null); }} className="px-4 py-2 rounded-xl bg-[#052017] text-[#f3d27a] text-xs font-bold">
                     {modal.actionLabel || "Continue"}
                   </button>
                 </div>
@@ -718,23 +614,137 @@ export default function PlayRoomPage() {
         </div>
       )}
 
+      {/* AfCFTA 54-Country Cross-Border Trade & Logistics Desk Modal */}
+      {tradeOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl my-6">
+            <div className="bg-[#052017] text-white px-6 py-4 flex justify-between items-center">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-widest text-[#f3d27a]">Zero-Fiction Intra-African Commerce</div>
+                <h3 className="font-black text-lg">AfCFTA Cross-Border Trade &amp; Logistics Desk</h3>
+              </div>
+              <button type="button" onClick={() => setTradeOpen(false)} className="text-xl font-bold text-amber-300">&times;</button>
+            </div>
+            <div className="p-6 space-y-4 text-xs">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">Origin Country &amp; Export</label>
+                  <div className="p-2.5 rounded-xl bg-[#f8f4ec] border border-[#d4a23a]/40 font-bold text-[#052017]">
+                    {myCountry.name} ({myCountry.currency})
+                  </div>
+                  <select
+                    value={selectedExport}
+                    onChange={(e) => setSelectedExport(e.target.value)}
+                    className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white font-semibold"
+                  >
+                    {myCountry.exports.map((ex) => (
+                      <option key={ex} value={ex}>{ex}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-600 mb-1">Destination African Country (53 Partners)</label>
+                  <select
+                    value={destCode}
+                    onChange={(e) => setDestCode(e.target.value)}
+                    className="w-full rounded-xl border border-[#d4a23a] px-3 py-2.5 text-xs font-bold bg-white"
+                  >
+                    {AFRICAN_COUNTRIES.filter((c) => c.code !== myCountryCode).map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.name} ({c.region} — {c.currency})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="mt-2 text-[11px] text-emerald-900 font-medium">
+                    <strong>Tariff:</strong> {corridor.tariffFramework}
+                  </div>
+                </div>
+              </div>
+
+              {/* Verified Logistics Modes */}
+              <div className="space-y-2">
+                <div className="font-extrabold uppercase text-slate-500">Select Legally &amp; Physically Viable Logistics Mode</div>
+                <div className="grid sm:grid-cols-3 gap-2">
+                  {corridor.options.map((opt) => (
+                    <button
+                      key={opt.mode}
+                      type="button"
+                      disabled={!opt.available}
+                      onClick={() => setSelectedMode(opt.mode)}
+                      className={`text-left p-3 rounded-xl border transition ${
+                        !opt.available
+                          ? "border-rose-200 bg-rose-50/60 text-slate-500 cursor-not-allowed"
+                          : selectedMode === opt.mode
+                          ? "border-[#052017] bg-emerald-50 ring-2 ring-[#d4a23a]"
+                          : "border-slate-200 bg-white hover:border-[#d4a23a]"
+                      }`}
+                    >
+                      <div className="font-extrabold text-[#052017]">{opt.label}</div>
+                      <div className="text-[11px] text-slate-600 mt-1">{opt.route}</div>
+                      <div className="text-[10px] font-semibold text-emerald-800 mt-1">{opt.realTransitNote}</div>
+                      {opt.available ? (
+                        <div className="text-xs font-black text-[#c2592c] mt-1.5">Freight: {formatMoney(opt.freightCostKes)}</div>
+                      ) : (
+                        <div className="text-[10px] text-rose-700 font-semibold mt-1">{opt.reasonIfUnavailable}</div>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Real Statutory Compliance Checklist */}
+              <div className="grid sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                <div>
+                  <div className="font-extrabold text-[#052017] mb-1">Export Requirements ({corridor.origin.name})</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-700">
+                    {corridor.exportDocs.map((d) => <li key={d}>{d}</li>)}
+                  </ul>
+                </div>
+                <div>
+                  <div className="font-extrabold text-[#052017] mb-1">Import Requirements ({corridor.dest.name})</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-700">
+                    {corridor.importDocs.map((d) => <li key={d}>{d}</li>)}
+                  </ul>
+                </div>
+              </div>
+
+              {/* PAPSS vs USD Settlement */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <label className="flex items-center gap-2 font-bold text-[#052017] cursor-pointer">
+                  <input type="checkbox" checked={usePapss} onChange={(e) => setUsePapss(e.target.checked)} className="accent-[#052017]" />
+                  <span>Settle via PAPSS Local-Currency Rail (1% fee vs 5% USD Wire)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={executeAfCftaTrade}
+                  className="px-5 py-2.5 rounded-xl bg-[#052017] hover:bg-[#0b3b2c] text-[#f3d27a] font-extrabold text-xs"
+                >
+                  Dispatch AfCFTA Consignment &rarr;
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Bank Desk Modal */}
       {bankOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
-            <div className="bg-emerald-950 text-white px-5 py-4 flex justify-between items-center">
+            <div className="bg-[#052017] text-white px-5 py-4 flex justify-between items-center">
               <div>
-                <div className="text-[11px] uppercase font-bold text-amber-300">Active Banking Slot</div>
+                <div className="text-[11px] uppercase font-bold text-[#f3d27a]">Active Banking Slot</div>
                 <div className="font-black text-base">{bankBrand} Agribusiness Desk</div>
               </div>
               <button type="button" onClick={() => setBankOpen(false)} className="text-lg font-bold">&times;</button>
             </div>
             <div className="p-5 space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-3">
-                <button type="button" onClick={() => borrowFromBank(50000)} className="p-3 rounded-xl bg-emerald-900 text-white font-bold">
+                <button type="button" onClick={() => borrowFromBank(50000)} className="p-3 rounded-xl bg-[#052017] text-[#f3d27a] font-bold">
                   Borrow KES 50,000 (+5k/mo)
                 </button>
-                <button type="button" onClick={() => borrowFromBank(200000)} className="p-3 rounded-xl bg-amber-500 text-emerald-950 font-extrabold">
+                <button type="button" onClick={() => borrowFromBank(200000)} className="p-3 rounded-xl bg-[#c2592c] text-white font-extrabold">
                   Borrow KES 200,000 (+20k/mo)
                 </button>
               </div>
@@ -750,7 +760,7 @@ export default function PlayRoomPage() {
                       type="button"
                       disabled={myPlayer.cash < l.balance}
                       onClick={() => repayLiability(l.id)}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-800 text-white font-bold disabled:bg-slate-200 disabled:text-slate-400"
+                      className="px-3 py-1.5 rounded-lg bg-[#052017] text-[#f3d27a] font-bold disabled:bg-slate-200 disabled:text-slate-400"
                     >
                       Pay Off
                     </button>

@@ -2,11 +2,13 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { AFRICAN_COUNTRIES, getCountry } from "@/lib/game/africa_trade";
 import { DREAMS, PROFESSIONS, formatMoney, type RoleCategory } from "@/lib/game/data";
 
 export default function LobbyPage() {
   const router = useRouter();
   const [displayName, setDisplayName] = useState("Agri Investor");
+  const [countryCode, setCountryCode] = useState("KE");
   const [professionId, setProfessionId] = useState(PROFESSIONS[0].id);
   const [dreamId, setDreamId] = useState(DREAMS[0].id);
   const [roleFilter, setRoleFilter] = useState<"all" | RoleCategory>("all");
@@ -14,6 +16,7 @@ export default function LobbyPage() {
   const [creating, setCreating] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
 
+  const selectedCountry = getCountry(countryCode);
   const visibleProfs =
     roleFilter === "all" ? PROFESSIONS : PROFESSIONS.filter((p) => p.cat === roleFilter);
 
@@ -32,12 +35,12 @@ export default function LobbyPage() {
       const res = await fetch("/api/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName, professionId, dreamId, maxPlayers: 6 }),
+        body: JSON.stringify({ displayName, countryCode, professionId, dreamId, maxPlayers: 6 }),
       });
       const data = await res.json();
       const code = data.roomCode || "SOLO01";
       router.push(
-        `/play/${code}?prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=0`
+        `/play/${code}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=0`
       );
     } finally {
       setCreating(false);
@@ -52,7 +55,7 @@ export default function LobbyPage() {
     const res = await fetch("/api/rooms/join", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomCode: cleaned, displayName, professionId, dreamId }),
+      body: JSON.stringify({ roomCode: cleaned, displayName, countryCode, professionId, dreamId }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -60,7 +63,7 @@ export default function LobbyPage() {
       return;
     }
     router.push(
-      `/play/${cleaned}?prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=${data.seatIndex ?? 1}&pid=${encodeURIComponent(data.playerId || "")}`
+      `/play/${cleaned}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=${data.seatIndex ?? 1}&pid=${encodeURIComponent(data.playerId || "")}`
     );
   }
 
@@ -69,11 +72,11 @@ export default function LobbyPage() {
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
-              KEYO 2–6 Player Realtime Lobby
+            <span className="text-xs font-bold uppercase tracking-wider text-[#c2592c]">
+              KEYO 54-Country Pan-African Multiplayer Lobby
             </span>
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mt-0.5">
-              Choose Your Value-Chain Career &amp; Launch a Room
+            <h1 className="text-2xl sm:text-3xl font-black text-[#052017] mt-0.5">
+              Pick Your Country, Career &amp; Launch a Room
             </h1>
           </div>
 
@@ -83,12 +86,24 @@ export default function LobbyPage() {
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Your Name"
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm w-40"
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm w-36"
             />
+            <select
+              value={countryCode}
+              onChange={(e) => setCountryCode(e.target.value)}
+              aria-label="Select African Country"
+              className="rounded-xl border border-[#d4a23a] bg-[#f8f4ec] px-3 py-2 text-sm font-bold text-[#052017]"
+            >
+              {AFRICAN_COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name} ({c.currency} — {c.region})
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={drawRandom}
-              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-emerald-950 font-bold text-sm transition"
+              className="px-4 py-2 rounded-xl bg-[#d4a23a] hover:brightness-105 text-[#052017] font-bold text-sm transition"
             >
               Random Draw
             </button>
@@ -96,15 +111,28 @@ export default function LobbyPage() {
               type="button"
               disabled={creating}
               onClick={handleCreateRoom}
-              className="px-5 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-sm transition"
+              className="px-5 py-2 rounded-xl bg-[#052017] hover:bg-[#0b3b2c] text-[#f3d27a] font-bold text-sm transition"
             >
-              {creating ? "Creating..." : "Create Game Room"}
+              {creating ? "Creating..." : "Create Room"}
             </button>
           </div>
         </div>
 
-        <form onSubmit={handleJoinRoom} className="flex flex-wrap items-center gap-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-          <span className="text-xs font-bold text-slate-600">Join a friend&apos;s live room:</span>
+        {/* Selected Country Trade Profile Strip */}
+        <div className="rounded-xl bg-[#052017] text-white p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <span className="text-[#f3d27a] font-extrabold uppercase">{selectedCountry.name} ({selectedCountry.bloc})</span>
+            <span className="text-emerald-200/80 ml-2">
+              Air: {selectedCountry.airport} &bull; Sea: {selectedCountry.seaport}
+            </span>
+          </div>
+          <div className="text-amber-200">
+            <strong>Flagship Exports:</strong> {selectedCountry.exports.join(", ")}
+          </div>
+        </div>
+
+        <form onSubmit={handleJoinRoom} className="flex flex-wrap items-center gap-2 bg-[#f8f4ec] p-3.5 rounded-xl border border-[#d4a23a]/30">
+          <span className="text-xs font-bold text-slate-700">Join a friend&apos;s room (from any African country):</span>
           <input
             type="text"
             value={joinCode}
@@ -115,7 +143,7 @@ export default function LobbyPage() {
           />
           <button
             type="submit"
-            className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+            className="px-4 py-1.5 rounded-lg bg-[#c2592c] hover:brightness-110 text-white text-xs font-bold"
           >
             Join Room
           </button>
@@ -135,7 +163,7 @@ export default function LobbyPage() {
               onClick={() => setRoleFilter(key as "all" | RoleCategory)}
               className={`px-3 py-1.5 rounded-full text-xs font-bold transition ${
                 roleFilter === key
-                  ? "bg-emerald-900 text-white"
+                  ? "bg-[#052017] text-[#f3d27a]"
                   : "bg-slate-100 text-slate-700 hover:bg-slate-200"
               }`}
             >
@@ -155,13 +183,13 @@ export default function LobbyPage() {
                 onClick={() => setProfessionId(p.id)}
                 className={`text-left p-3.5 rounded-xl border transition ${
                   active
-                    ? "border-emerald-800 bg-emerald-50 ring-2 ring-emerald-700/30"
-                    : "border-slate-200 bg-white hover:border-emerald-400"
+                    ? "border-[#052017] bg-emerald-50 ring-2 ring-[#d4a23a]/50"
+                    : "border-slate-200 bg-white hover:border-[#d4a23a]"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-extrabold text-sm text-slate-900">{p.name}</span>
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-900 text-amber-300 text-[10px] font-black">
+                  <span className="px-1.5 py-0.5 rounded bg-[#052017] text-[#f3d27a] text-[10px] font-black">
                     {p.code}
                   </span>
                 </div>
@@ -189,12 +217,12 @@ export default function LobbyPage() {
                 onClick={() => setDreamId(d.id)}
                 className={`text-left p-3.5 rounded-xl border transition ${
                   dreamId === d.id
-                    ? "border-amber-500 bg-amber-50 ring-2 ring-amber-400/40"
-                    : "border-slate-200 bg-white hover:border-amber-400"
+                    ? "border-[#c2592c] bg-amber-50 ring-2 ring-[#d4a23a]/50"
+                    : "border-slate-200 bg-white hover:border-[#d4a23a]"
                 }`}
               >
                 <div className="font-extrabold text-sm text-slate-900">{d.name}</div>
-                <div className="text-xs font-bold text-amber-700 mt-1">Target: {formatMoney(d.cost)}</div>
+                <div className="text-xs font-bold text-[#c2592c] mt-1">Target: {formatMoney(d.cost)}</div>
                 <p className="text-[11px] text-slate-600 mt-1">{d.desc}</p>
               </button>
             ))}
