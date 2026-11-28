@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import GlobalOnlineBar from "@/components/GlobalOnlineBar";
 import { AFRICAN_COUNTRIES, getCountry } from "@/lib/game/africa_trade";
@@ -9,7 +9,17 @@ import { DREAMS, PROFESSIONS, formatMoney, type RoleCategory } from "@/lib/game/
 
 export default function LobbyPage() {
   const router = useRouter();
-  const [displayName, setDisplayName] = useState("Agri Investor");
+  const [displayName, setDisplayName] = useState("");
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("keyo_username");
+      if (saved) setDisplayName(saved);
+    } catch {}
+  }, []);
+  function updateUsername(val: string) {
+    setDisplayName(val);
+    try { window.localStorage.setItem("keyo_username", val); } catch {}
+  }
   const [countryCode, setCountryCode] = useState("KE");
   const [pieceIndex, setPieceIndex] = useState(0);
   const [professionId, setProfessionId] = useState(PROFESSIONS[0].id);
@@ -38,15 +48,16 @@ export default function LobbyPage() {
     setCreating(true);
     setJoinError(null);
     try {
+      const finalName = displayName.trim() || "Player 1";
       const res = await fetch("/api/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName, countryCode, professionId, dreamId, maxPlayers: 6 }),
+        body: JSON.stringify({ displayName: finalName, countryCode, professionId, dreamId, maxPlayers: 6 }),
       });
       const data = await res.json();
       const code = data.roomCode || "SOLO01";
       router.push(
-        `/play/${code}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=0&pid=${encodeURIComponent(data.playerId || "")}&bots=${withBots ? "1" : "0"}&piece=${encodeURIComponent(selectedPiece.icon)}&pieceName=${encodeURIComponent(selectedPiece.name)}`
+        `/play/${code}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(finalName)}&seat=0&pid=${encodeURIComponent(data.playerId || `p_${code}_s0_${Date.now()}`)}&bots=${withBots ? "1" : "0"}&piece=${encodeURIComponent(selectedPiece.icon)}&pieceName=${encodeURIComponent(selectedPiece.name)}`
       );
     } finally {
       setCreating(false);
@@ -58,10 +69,11 @@ export default function LobbyPage() {
     const cleaned = joinCode.trim().toUpperCase();
     if (!cleaned) return;
     setJoinError(null);
+    const finalName = displayName.trim() || "Player 2";
     const res = await fetch("/api/rooms/join", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomCode: cleaned, displayName, countryCode, professionId, dreamId }),
+      body: JSON.stringify({ roomCode: cleaned, displayName: finalName, countryCode, professionId, dreamId }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -69,7 +81,7 @@ export default function LobbyPage() {
       return;
     }
     router.push(
-      `/play/${cleaned}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=${data.seatIndex ?? 1}&pid=${encodeURIComponent(data.playerId || "")}&piece=${encodeURIComponent(selectedPiece.icon)}&pieceName=${encodeURIComponent(selectedPiece.name)}`
+      `/play/${cleaned}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(finalName)}&seat=${data.seatIndex ?? 1}&pid=${encodeURIComponent(data.playerId || `p_${cleaned}_s1_${Date.now()}`)}&piece=${encodeURIComponent(selectedPiece.icon)}&pieceName=${encodeURIComponent(selectedPiece.name)}`
     );
   }
 
@@ -91,9 +103,9 @@ export default function LobbyPage() {
             <input
               type="text"
               value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="Your Name"
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm w-36"
+              onChange={(e) => updateUsername(e.target.value)}
+              placeholder="Your Username (e.g. Alex)"
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm w-44"
             />
             <select
               value={countryCode}

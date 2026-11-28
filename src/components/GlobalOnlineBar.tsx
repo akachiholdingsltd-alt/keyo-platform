@@ -107,7 +107,8 @@ export default function GlobalOnlineBar({ myName, myCountryCode, myRoomCode = nu
   }
 
   function joinPlayerRoom(roomCode: string) {
-    router.push(`/play/${roomCode}?country=${encodeURIComponent(myCountryCode)}&name=${encodeURIComponent(myName)}&seat=1`);
+    const freshPid = `p_${roomCode}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    router.push(`/play/${roomCode}?country=${encodeURIComponent(myCountryCode)}&name=${encodeURIComponent(myName || "Player 2")}&seat=1&pid=${encodeURIComponent(freshPid)}`);
   }
 
   return (

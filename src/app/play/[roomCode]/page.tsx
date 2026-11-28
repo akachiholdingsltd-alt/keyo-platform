@@ -41,7 +41,7 @@ import { getPiecesForCountry } from "@/lib/game/tokens";
 type ActiveModal =
   | null
   | { kind: "opportunity_choice" }
-  | { kind: "deal"; deal: DealCard }
+  | { kind: "deal"; deal: DealCard; deckTag?: string }
   | { kind: "crisis"; crisis: RealismCrisis; nextState: PlayerState }
   | { kind: "info"; title: string; body: string; actionLabel?: string; onConfirm?: () => void };
 
@@ -97,6 +97,24 @@ function playSfx(enabled: boolean, kind: "dice" | "hop" | "payday" | "buy" | "sh
   } catch {}
 }
 
+function shuffleIndices(len: number): number[] {
+  const arr = Array.from({ length: len }, (_, i) => i);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function sortPlayersDeterministically(list: PlayerState[], seats: Record<string, number>): PlayerState[] {
+  return [...list].sort((a, b) => {
+    const sa = seats[a.id] ?? (a.id.startsWith("bot_") ? 99 : 50);
+    const sb = seats[b.id] ?? (b.id.startsWith("bot_") ? 99 : 50);
+    if (sa !== sb) return sa - sb;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 export default function PlayRoomPage() {
   const params = useParams<{ roomCode: string }>();
   const search = useSearchParams();
@@ -113,21 +131,79 @@ export default function PlayRoomPage() {
   const [myPlayerId] = useState<string>(() => {
     const pid = search.get("pid");
     if (pid && pid.trim()) return pid.trim();
-    if (typeof window !== "undefined") {
-      const storageKey = `keyo_pid_${roomCode}_s${mySeat}`;
-      const existing = window.sessionStorage.getItem(storageKey);
-      if (existing) return existing;
-      const fresh = `p_${roomCode}_s${mySeat}_${Math.random().toString(36).slice(2, 7)}`;
-      window.sessionStorage.setItem(storageKey, fresh);
-      return fresh;
-    }
-    return `p_${roomCode}_s${mySeat}`;
+    return `p_${roomCode}_s${mySeat}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   });
+
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+
+  // Fisher-Yates shuffled no-repeat decks (never shows the same deal twice in a row!)
+  const decksRef = useRef<{
+    small: number[];
+    big: number[];
+    market: number[];
+    doodad: number[];
+    crisis: number[];
+    ft: number[];
+    smallDrawn: number;
+    bigDrawn: number;
+  }>({
+    small: shuffleIndices(SMALL_DEALS.length),
+    big: shuffleIndices(BIG_DEALS.length),
+    market: shuffleIndices(MARKET_CARDS.length),
+    doodad: shuffleIndices(DOODADS.length),
+    crisis: shuffleIndices(REALISM_CRISES.length),
+    ft: shuffleIndices(FAST_TRACK_DEALS.length),
+    smallDrawn: 0,
+    bigDrawn: 0,
+  });
+
+  function drawSmallDeal(): { deal: DealCard; tag: string } {
+    if (decksRef.current.small.length === 0) {
+      decksRef.current.small = shuffleIndices(SMALL_DEALS.length);
+      decksRef.current.smallDrawn = 0;
+    }
+    const idx = decksRef.current.small.pop()!;
+    decksRef.current.smallDrawn += 1;
+    return { deal: SMALL_DEALS[idx], tag: `Small Deal #${decksRef.current.smallDrawn} of ${SMALL_DEALS.length}` };
+  }
+
+  function drawBigDeal(): { deal: DealCard; tag: string } {
+    if (decksRef.current.big.length === 0) {
+      decksRef.current.big = shuffleIndices(BIG_DEALS.length);
+      decksRef.current.bigDrawn = 0;
+    }
+    const idx = decksRef.current.big.pop()!;
+    decksRef.current.bigDrawn += 1;
+    return { deal: BIG_DEALS[idx], tag: `Big Deal #${decksRef.current.bigDrawn} of ${BIG_DEALS.length}` };
+  }
+
+  function drawMarketCard() {
+    if (decksRef.current.market.length === 0) decksRef.current.market = shuffleIndices(MARKET_CARDS.length);
+    return MARKET_CARDS[decksRef.current.market.pop()!];
+  }
+
+  function drawDoodadCard() {
+    if (decksRef.current.doodad.length === 0) decksRef.current.doodad = shuffleIndices(DOODADS.length);
+    return DOODADS[decksRef.current.doodad.pop()!];
+  }
+
+  function drawCrisisCard() {
+    if (decksRef.current.crisis.length === 0) decksRef.current.crisis = shuffleIndices(REALISM_CRISES.length);
+    return REALISM_CRISES[decksRef.current.crisis.pop()!];
+  }
+
+  function drawFtDeal() {
+    if (decksRef.current.ft.length === 0) decksRef.current.ft = shuffleIndices(FAST_TRACK_DEALS.length);
+    return FAST_TRACK_DEALS[decksRef.current.ft.pop()!];
+  }
 
   const initialPlayers = useMemo(() => {
     const profId = search.get("prof") || PROFESSIONS[0].id;
     const dreamId = search.get("dream") || DREAMS[0].id;
-    const name = search.get("name") || (mySeat === 0 ? "Player 1" : `Player ${mySeat + 1}`);
+    const urlName = (search.get("name") || "").trim();
+    const fallbackName = mySeat === 0 ? "Player 1" : `Player ${mySeat + 1}`;
+    const name = urlName && urlName !== "Agri Investor" ? urlName : fallbackName;
     const me = createPlayerState(myPlayerId, name, profId, dreamId);
     if (!withBots) return [me];
     const bot1Country = myCountryCode === "GH" ? "Kenya" : "Ghana";
@@ -138,6 +214,11 @@ export default function PlayRoomPage() {
   }, [search, withBots, myCountryCode, myPlayerId, mySeat]);
 
   const [players, setPlayers] = useState<PlayerState[]>(initialPlayers);
+  const [playerSeats, setPlayerSeats] = useState<Record<string, number>>(() => ({
+    [myPlayerId]: mySeat,
+    bot_1: 98,
+    bot_2: 99,
+  }));
   const [pieceIcons, setPieceIcons] = useState<Record<string, string>>(() => ({
     [myPlayerId]: myPieceIcon,
     bot_1: myCountryCode === "GH" ? "🦁" : "👑",
@@ -148,7 +229,7 @@ export default function PlayRoomPage() {
     bot_1: myCountryCode === "GH" ? "KE" : "GH",
     bot_2: myCountryCode === "ZA" ? "NG" : "ZA",
   }));
-  const [currentTurnIndex, setCurrentTurnIndex] = useState(0);
+  const [activeTurnPlayerId, setActiveTurnPlayerId] = useState<string>(initialPlayers[0]?.id || myPlayerId);
   const [remoteStatus, setRemoteStatus] = useState<string | null>(null);
   const [geoSlots, setGeoSlots] = useState<Record<string, ResolvedSponsorSlot>>({});
   const [turn, setTurn] = useState(1);
@@ -180,25 +261,25 @@ export default function PlayRoomPage() {
   const [copied, setCopied] = useState(false);
   const broadcastRef = useRef<ReturnType<NonNullable<ReturnType<typeof createClient>>["channel"]> | null>(null);
   const playersRef = useRef<PlayerState[]>(players);
+  const playerSeatsRef = useRef<Record<string, number>>(playerSeats);
   const pieceIconsRef = useRef<Record<string, string>>(pieceIcons);
   const playerCountriesRef = useRef<Record<string, string>>(playerCountries);
-  const turnIndexRef = useRef<number>(currentTurnIndex);
+  const activeTurnIdRef = useRef<string>(activeTurnPlayerId);
   const turnRef = useRef<number>(turn);
   const diceVisualRef = useRef<string>(diceVisual);
   const soundOnRef = useRef<boolean>(soundOn);
 
   useEffect(() => { playersRef.current = players; }, [players]);
+  useEffect(() => { playerSeatsRef.current = playerSeats; }, [playerSeats]);
   useEffect(() => { pieceIconsRef.current = pieceIcons; }, [pieceIcons]);
   useEffect(() => { playerCountriesRef.current = playerCountries; }, [playerCountries]);
-  useEffect(() => { turnIndexRef.current = currentTurnIndex; }, [currentTurnIndex]);
+  useEffect(() => { activeTurnIdRef.current = activeTurnPlayerId; }, [activeTurnPlayerId]);
   useEffect(() => { turnRef.current = turn; }, [turn]);
   useEffect(() => { diceVisualRef.current = diceVisual; }, [diceVisual]);
   useEffect(() => { soundOnRef.current = soundOn; }, [soundOn]);
 
-  const myIndex = Math.max(0, players.findIndex((p) => p.id === myPlayerId));
-  const myPlayer = players[myIndex] || players[0];
-  const activeIdx = currentTurnIndex % Math.max(1, players.length);
-  const activePlayer = players[activeIdx] || myPlayer;
+  const myPlayer = players.find((p) => p.id === myPlayerId) || players[0];
+  const activePlayer = players.find((p) => p.id === activeTurnPlayerId) || players[0] || myPlayer;
   const isMyTurn = !isAnimating && !myPlayer.isWinner && activePlayer.id === myPlayer.id;
   const activeMacro = MACRO_CYCLES[Math.floor((turn - 1) / 4) % MACRO_CYCLES.length];
   const corridor = useMemo(() => resolveTradeCorridor(myCountryCode, destCode), [myCountryCode, destCode]);
@@ -227,8 +308,9 @@ export default function PlayRoomPage() {
 
   function broadcastSyncState(
     nextPlayers: PlayerState[],
-    nextTurnIndex: number,
+    nextActiveId: string,
     nextTurn: number,
+    nextSeats: Record<string, number> = playerSeatsRef.current,
     nextIcons: Record<string, string> = pieceIconsRef.current,
     nextCountries: Record<string, string> = playerCountriesRef.current,
     nextDice: string = diceVisualRef.current,
@@ -241,9 +323,10 @@ export default function PlayRoomPage() {
       payload: {
         senderId: myPlayerId,
         players: nextPlayers,
+        playerSeats: nextSeats,
         pieceIcons: nextIcons,
         playerCountries: nextCountries,
-        currentTurnIndex: nextTurnIndex,
+        activeTurnPlayerId: nextActiveId,
         turn: nextTurn,
         diceVisual: nextDice,
         lastLog,
@@ -260,7 +343,35 @@ export default function PlayRoomPage() {
     });
   }
 
-  // Load geo-fenced sponsors & connect Realtime 2-6 Player Room Sync
+  function handleSaveUsername(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = nameDraft.trim();
+    if (!cleaned) {
+      setEditingName(false);
+      return;
+    }
+    try { window.localStorage.setItem("keyo_username", cleaned); } catch {}
+    const nextPlayers = playersRef.current.map((p) =>
+      p.id === myPlayerId ? { ...p, displayName: cleaned } : p
+    );
+    playersRef.current = nextPlayers;
+    setPlayers(nextPlayers);
+    setEditingName(false);
+    const renameLog = `✏️ ${myPlayer.displayName} changed username to ${cleaned}.`;
+    pushLog(renameLog);
+    broadcastSyncState(
+      nextPlayers,
+      activeTurnIdRef.current,
+      turnRef.current,
+      playerSeatsRef.current,
+      pieceIconsRef.current,
+      playerCountriesRef.current,
+      diceVisualRef.current,
+      renameLog
+    );
+  }
+
+  // Load geo-fenced sponsors & connect Realtime 2-6 Player Deterministic Room Sync
   useEffect(() => {
     fetch("/api/analytics", {
       method: "POST",
@@ -294,20 +405,36 @@ export default function PlayRoomPage() {
       .on("broadcast", { event: "player_hello" }, ({ payload }) => {
         const incoming = payload?.player as PlayerState | undefined;
         if (!incoming || incoming.id === myPlayerId) return;
+
+        const mergedSeats = {
+          ...playerSeatsRef.current,
+          [incoming.id]: typeof payload.seat === "number" ? payload.seat : 1,
+        };
         const curPlayers = playersRef.current;
         const alreadyIn = curPlayers.some((p) => p.id === incoming.id);
-        const mergedPlayers = alreadyIn
+        const rawMerged = alreadyIn
           ? curPlayers.map((p) => (p.id === incoming.id ? { ...p, displayName: incoming.displayName } : p))
           : [...curPlayers, incoming];
+        const sortedPlayers = sortPlayersDeterministically(rawMerged, mergedSeats);
         const mergedIcons = { ...pieceIconsRef.current, [incoming.id]: payload.pieceIcon || "🦁" };
         const mergedCountries = { ...playerCountriesRef.current, [incoming.id]: payload.countryCode || "KE" };
 
-        playersRef.current = mergedPlayers;
+        // Authoritative active turn: keep current active if valid & game started, else Seat 0 (first sorted player)
+        const activeId = sortedPlayers.some((p) => p.id === activeTurnIdRef.current)
+          ? (turnRef.current <= 1 ? sortedPlayers[0].id : activeTurnIdRef.current)
+          : sortedPlayers[0].id;
+
+        playersRef.current = sortedPlayers;
+        playerSeatsRef.current = mergedSeats;
         pieceIconsRef.current = mergedIcons;
         playerCountriesRef.current = mergedCountries;
-        setPlayers(mergedPlayers);
+        activeTurnIdRef.current = activeId;
+
+        setPlayers(sortedPlayers);
+        setPlayerSeats(mergedSeats);
         setPieceIcons(mergedIcons);
         setPlayerCountries(mergedCountries);
+        setActiveTurnPlayerId(activeId);
 
         if (!alreadyIn) {
           playSfx(soundOnRef.current, "hop");
@@ -315,78 +442,75 @@ export default function PlayRoomPage() {
           setLogs((prev) => [joinMsg, ...prev].slice(0, 35));
         }
 
-        // Reply with authoritative room state so the newcomer gets the full roster & turn index
-        channel.send({
-          type: "broadcast",
-          event: "sync_state",
-          payload: {
-            senderId: myPlayerId,
-            players: mergedPlayers,
-            pieceIcons: mergedIcons,
-            playerCountries: mergedCountries,
-            currentTurnIndex: turnIndexRef.current,
-            turn: turnRef.current,
-            diceVisual: diceVisualRef.current,
-          },
-        });
+        // Only the lowest-seat host replies with sync_state to prevent two-way race overrides!
+        if (sortedPlayers[0]?.id === myPlayerId || mySeat === 0) {
+          channel.send({
+            type: "broadcast",
+            event: "sync_state",
+            payload: {
+              senderId: myPlayerId,
+              players: sortedPlayers,
+              playerSeats: mergedSeats,
+              pieceIcons: mergedIcons,
+              playerCountries: mergedCountries,
+              activeTurnPlayerId: activeId,
+              turn: turnRef.current,
+              diceVisual: diceVisualRef.current,
+            },
+          });
+        }
       })
       .on("broadcast", { event: "sync_state" }, ({ payload }) => {
         if (!payload || payload.senderId === myPlayerId) return;
         if (!Array.isArray(payload.players) || payload.players.length === 0) return;
 
-        const prevActive = playersRef.current[turnIndexRef.current % Math.max(1, playersRef.current.length)];
-        const wasMyTurn = prevActive?.id === myPlayerId;
-
+        const wasMyTurn = activeTurnIdRef.current === myPlayerId;
+        const nextSeats: Record<string, number> = {
+          ...playerSeatsRef.current,
+          ...(payload.playerSeats || {}),
+          [myPlayerId]: mySeat,
+        };
         let nextPlayers: PlayerState[] = payload.players;
         const hasMe = nextPlayers.some((p) => p.id === myPlayerId);
-        const nextIcons = { ...pieceIconsRef.current, ...(payload.pieceIcons || {}), [myPlayerId]: myPieceIcon };
-        const nextCountries = { ...playerCountriesRef.current, ...(payload.playerCountries || {}), [myPlayerId]: myCountryCode };
-
         if (!hasMe) {
           const meState = playersRef.current.find((p) => p.id === myPlayerId) || initialPlayers[0];
           nextPlayers = [...nextPlayers, meState];
         }
+        nextPlayers = sortPlayersDeterministically(nextPlayers, nextSeats);
 
-        const nextTurnIdx = typeof payload.currentTurnIndex === "number" ? payload.currentTurnIndex : turnIndexRef.current;
+        const nextIcons = { ...pieceIconsRef.current, ...(payload.pieceIcons || {}), [myPlayerId]: myPieceIcon };
+        const nextCountries = { ...playerCountriesRef.current, ...(payload.playerCountries || {}), [myPlayerId]: myCountryCode };
+        const nextActiveId =
+          typeof payload.activeTurnPlayerId === "string" && nextPlayers.some((p) => p.id === payload.activeTurnPlayerId)
+            ? payload.activeTurnPlayerId
+            : nextPlayers[0].id;
         const nextTurnNum = typeof payload.turn === "number" ? payload.turn : turnRef.current;
 
         playersRef.current = nextPlayers;
+        playerSeatsRef.current = nextSeats;
         pieceIconsRef.current = nextIcons;
         playerCountriesRef.current = nextCountries;
-        turnIndexRef.current = nextTurnIdx;
+        activeTurnIdRef.current = nextActiveId;
         turnRef.current = nextTurnNum;
 
         setPlayers(nextPlayers);
+        setPlayerSeats(nextSeats);
         setPieceIcons(nextIcons);
         setPlayerCountries(nextCountries);
-        setCurrentTurnIndex(nextTurnIdx);
+        setActiveTurnPlayerId(nextActiveId);
         setTurn(nextTurnNum);
-        if (payload.diceVisual) setDiceVisual(payload.diceVisual);
+        if (payload.diceVisual) {
+          diceVisualRef.current = payload.diceVisual;
+          setDiceVisual(payload.diceVisual);
+        }
         setRemoteStatus(null);
 
         if (payload.lastLog) {
           setLogs((prev) => [payload.lastLog, ...prev].slice(0, 35));
         }
 
-        const newActive = nextPlayers[nextTurnIdx % nextPlayers.length];
-        if (!wasMyTurn && newActive?.id === myPlayerId) {
+        if (!wasMyTurn && nextActiveId === myPlayerId) {
           playSfx(soundOnRef.current, "payday");
-        }
-
-        if (!hasMe) {
-          channel.send({
-            type: "broadcast",
-            event: "sync_state",
-            payload: {
-              senderId: myPlayerId,
-              players: nextPlayers,
-              pieceIcons: nextIcons,
-              playerCountries: nextCountries,
-              currentTurnIndex: nextTurnIdx,
-              turn: nextTurnNum,
-              diceVisual: diceVisualRef.current,
-            },
-          });
         }
       })
       .subscribe((status) => {
@@ -407,7 +531,7 @@ export default function PlayRoomPage() {
           sendHello();
           setTimeout(() => {
             if (playersRef.current.length <= 1) sendHello();
-          }, 1400);
+          }, 1200);
         }
       });
 
@@ -421,15 +545,14 @@ export default function PlayRoomPage() {
   // Automatic AI Rival Turn Runner (only runs for bot_ players)
   useEffect(() => {
     if (!withBots || modal || isAnimating || myPlayer.isWinner) return;
-    const idx = currentTurnIndex % players.length;
-    const bot = players[idx];
+    const bot = players.find((p) => p.id === activeTurnPlayerId);
     if (!bot || !bot.id.startsWith("bot_")) return;
 
     const timer = setTimeout(() => {
       const r = applyRoll(bot, bot.track === "outer" ? 2 : 1);
       let nextBot = r.next;
       if (r.landedSpace.type === "opportunity") {
-        const deal = SMALL_DEALS[Math.floor(Math.random() * SMALL_DEALS.length)];
+        const { deal } = drawSmallDeal();
         if (nextBot.cash >= deal.down) {
           nextBot = buyDealWithOptionalLoan(nextBot, deal, bankBrand);
           pushLog(`${bot.displayName} bought ${deal.title} (+${formatMoney(deal.cashflow)}/mo)!`);
@@ -440,16 +563,17 @@ export default function PlayRoomPage() {
         pushLog(`${bot.displayName} rolled ${r.dice.join("+")} → ${r.landedSpace.label}.`);
       }
       const prog = evaluateProgression(nextBot);
-      const nextPlayers = playersRef.current.map((p, i) => (i === idx ? prog.next : p));
-      const nextIdx = (idx + 1) % nextPlayers.length;
+      const nextPlayers = playersRef.current.map((p) => (p.id === bot.id ? prog.next : p));
+      const curIdx = nextPlayers.findIndex((p) => p.id === bot.id);
+      const nextActiveId = nextPlayers[(curIdx + 1) % nextPlayers.length].id;
       playersRef.current = nextPlayers;
-      turnIndexRef.current = nextIdx;
+      activeTurnIdRef.current = nextActiveId;
       setPlayers(nextPlayers);
-      setCurrentTurnIndex(nextIdx);
+      setActiveTurnPlayerId(nextActiveId);
     }, 950);
 
     return () => clearTimeout(timer);
-  }, [currentTurnIndex, withBots, modal, isAnimating, players, bankBrand, myPlayer.isWinner]);
+  }, [activeTurnPlayerId, withBots, modal, isAnimating, players, bankBrand, myPlayer.isWinner]);
 
   const prof = PROFESSIONS.find((p) => p.id === myPlayer.professionId) ?? PROFESSIONS[0];
   const dream = DREAMS.find((d) => d.id === myPlayer.dreamId) ?? DREAMS[0];
@@ -471,29 +595,40 @@ export default function PlayRoomPage() {
   }
 
   function pushLog(msg: string) {
-    setLogs((prev) => [`T${turn}: ${msg}`, ...prev].slice(0, 35));
+    setLogs((prev) => [`T${turnRef.current}: ${msg}`, ...prev].slice(0, 35));
   }
 
   function commitPlayer(updated: PlayerState, advanceTurn = false, syncLog?: string) {
-    const delta = updated.cash - myPlayer.cash;
+    const prevMe = playersRef.current.find((p) => p.id === myPlayerId) || myPlayer;
+    const delta = updated.cash - prevMe.cash;
     if (delta !== 0) flashCash(delta);
     const prog = evaluateProgression(updated);
     const nextPlayers = playersRef.current.map((p) => (p.id === myPlayerId ? prog.next : p));
-    const nextTurnIdx = advanceTurn
-      ? (turnIndexRef.current + 1) % Math.max(1, nextPlayers.length)
-      : turnIndexRef.current;
+    const curIdx = Math.max(0, nextPlayers.findIndex((p) => p.id === activeTurnIdRef.current));
+    const nextActiveId = advanceTurn
+      ? nextPlayers[(curIdx + 1) % Math.max(1, nextPlayers.length)].id
+      : activeTurnIdRef.current;
     const nextTurnNum = advanceTurn ? turnRef.current + 1 : turnRef.current;
 
     playersRef.current = nextPlayers;
-    turnIndexRef.current = nextTurnIdx;
+    activeTurnIdRef.current = nextActiveId;
     turnRef.current = nextTurnNum;
     setPlayers(nextPlayers);
     if (advanceTurn) {
-      setCurrentTurnIndex(nextTurnIdx);
+      setActiveTurnPlayerId(nextActiveId);
       setTurn(nextTurnNum);
       broadcastTurnStatus(null);
     }
-    broadcastSyncState(nextPlayers, nextTurnIdx, nextTurnNum, pieceIconsRef.current, playerCountriesRef.current, diceVisualRef.current, syncLog);
+    broadcastSyncState(
+      nextPlayers,
+      nextActiveId,
+      nextTurnNum,
+      playerSeatsRef.current,
+      pieceIconsRef.current,
+      playerCountriesRef.current,
+      diceVisualRef.current,
+      syncLog
+    );
 
     if (prog.promotedToFastTrack) {
       playSfx(soundOn, "win");
@@ -505,15 +640,25 @@ export default function PlayRoomPage() {
   }
 
   function forceSkipTurn() {
-    if (players.length <= 1) return;
-    const nextIdx = (turnIndexRef.current + 1) % players.length;
-    const skipped = players[turnIndexRef.current % players.length];
-    turnIndexRef.current = nextIdx;
-    setCurrentTurnIndex(nextIdx);
+    if (playersRef.current.length <= 1) return;
+    const curIdx = Math.max(0, playersRef.current.findIndex((p) => p.id === activeTurnIdRef.current));
+    const skipped = playersRef.current[curIdx];
+    const nextActiveId = playersRef.current[(curIdx + 1) % playersRef.current.length].id;
+    activeTurnIdRef.current = nextActiveId;
+    setActiveTurnPlayerId(nextActiveId);
     setRemoteStatus(null);
     const msg = `⏭️ Skipped ${skipped?.displayName || "inactive player"}'s turn.`;
     pushLog(msg);
-    broadcastSyncState(playersRef.current, nextIdx, turnRef.current, pieceIconsRef.current, playerCountriesRef.current, diceVisualRef.current, msg);
+    broadcastSyncState(
+      playersRef.current,
+      nextActiveId,
+      turnRef.current,
+      playerSeatsRef.current,
+      pieceIconsRef.current,
+      playerCountriesRef.current,
+      diceVisualRef.current,
+      msg
+    );
   }
 
   // Animated Dice Tumble + Step-by-Step Token Hops!
@@ -539,7 +684,7 @@ export default function PlayRoomPage() {
         clearInterval(tumbleInt);
         const f1 = DICE_FACES[res.dice[0] - 1];
         const f2 = res.dice.length === 2 ? ` + ${DICE_FACES[res.dice[1] - 1]}` : "";
-        setDiceVisual(`${f1}${f2} (${steps})`);
+        const dv = `${f1}${f2} (${steps})`; diceVisualRef.current = dv; setDiceVisual(dv);
 
         // Animate step-by-step hops
         let hop = 0;
@@ -547,7 +692,9 @@ export default function PlayRoomPage() {
           hop += 1;
           playSfx(soundOn, "hop");
           const tempPos = (myPlayer.boardPosition + hop) % spaces.length;
-          setPlayers((prev) => prev.map((p) => (p.id === myPlayerId ? { ...p, boardPosition: tempPos } : p)));
+          const stepped = playersRef.current.map((p) => (p.id === myPlayerId ? { ...p, boardPosition: tempPos } : p));
+          playersRef.current = stepped;
+          setPlayers(stepped);
           if (hop >= steps) {
             clearInterval(hopInt);
             setIsAnimating(false);
@@ -581,11 +728,11 @@ export default function PlayRoomPage() {
       setModal({ kind: "opportunity_choice" });
     } else if (sp.type === "downsized" || sp.type === "audit") {
       playSfx(soundOn, "shock");
-      const crisis = REALISM_CRISES[Math.floor(Math.random() * REALISM_CRISES.length)];
+      const crisis = drawCrisisCard();
       setModal({ kind: "crisis", crisis, nextState: res.next });
     } else if (sp.type === "doodad") {
       playSfx(soundOn, "shock");
-      const dd = DOODADS[Math.floor(Math.random() * DOODADS.length)];
+      const dd = drawDoodadCard();
       setModal({
         kind: "info",
         title: `Doodad: ${dd.title}`,
@@ -597,7 +744,7 @@ export default function PlayRoomPage() {
         },
       });
     } else if (sp.type === "market") {
-      const mc = MARKET_CARDS[Math.floor(Math.random() * MARKET_CARDS.length)];
+      const mc = drawMarketCard();
       if (mc.type === "shock" && mc.amount) {
         playSfx(soundOn, "shock");
         const hit = res.next.insured ? Math.round(mc.amount * 0.25) : mc.amount;
@@ -654,7 +801,7 @@ export default function PlayRoomPage() {
         },
       });
     } else if (sp.type === "ft_deal") {
-      const fd = FAST_TRACK_DEALS[Math.floor(Math.random() * FAST_TRACK_DEALS.length)];
+      const fd = drawFtDeal();
       const canBuy = res.next.cash >= fd.cost;
       setModal({
         kind: "info",
@@ -772,7 +919,38 @@ export default function PlayRoomPage() {
       <div className="bg-[#052017] text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 border border-[#d4a23a]/35">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-extrabold text-base sm:text-lg">{myPieceIcon} {myPlayer.displayName} — {prof.name}</span>
+            {editingName ? (
+              <form onSubmit={handleSaveUsername} className="inline-flex items-center gap-1.5">
+                <span className="text-lg">{myPieceIcon}</span>
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={24}
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  placeholder="Enter username..."
+                  className="px-2.5 py-1 rounded-lg bg-white text-[#052017] text-xs font-bold w-36"
+                />
+                <button type="submit" className="px-2.5 py-1 rounded-lg bg-[#d4a23a] text-[#052017] text-xs font-extrabold">
+                  Save
+                </button>
+                <button type="button" onClick={() => setEditingName(false)} className="px-2 py-1 rounded-lg bg-white/15 text-xs">
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <>
+                <span className="font-extrabold text-base sm:text-lg">{myPieceIcon} {myPlayer.displayName} — {prof.name}</span>
+                <button
+                  type="button"
+                  onClick={() => { setNameDraft(myPlayer.displayName); setEditingName(true); }}
+                  className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/15 hover:bg-white/25 text-[#f3d27a]"
+                  title="Change your username"
+                >
+                  ✏️ Edit Name
+                </button>
+              </>
+            )}
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-amber-200">{myPieceName}</span>
             <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#d4a23a] text-[#052017]">
               {myCountry.name}
@@ -1193,8 +1371,8 @@ export default function PlayRoomPage() {
                   <p className="text-xs text-slate-500">Cash on hand: <strong>{formatMoney(myPlayer.cash)}</strong></p>
                 </div>
                 <div className="px-5 py-3 bg-slate-50 flex justify-end gap-2">
-                  <button type="button" onClick={() => setModal({ kind: "deal", deal: SMALL_DEALS[Math.floor(Math.random() * SMALL_DEALS.length)] })} className="px-4 py-2 rounded-xl bg-[#052017] text-[#f3d27a] text-xs font-bold">🌱 Small Deal</button>
-                  <button type="button" onClick={() => setModal({ kind: "deal", deal: BIG_DEALS[Math.floor(Math.random() * BIG_DEALS.length)] })} className="px-4 py-2 rounded-xl bg-[#c2592c] text-white text-xs font-extrabold">🚜 Big Deal</button>
+                  <button type="button" onClick={() => { const d = drawSmallDeal(); setModal({ kind: "deal", deal: d.deal, deckTag: d.tag }); }} className="px-4 py-2 rounded-xl bg-[#052017] text-[#f3d27a] text-xs font-bold">🌱 Small Deal</button>
+                  <button type="button" onClick={() => { const d = drawBigDeal(); setModal({ kind: "deal", deal: d.deal, deckTag: d.tag }); }} className="px-4 py-2 rounded-xl bg-[#c2592c] text-white text-xs font-extrabold">🚜 Big Deal</button>
                 </div>
               </>
             )}
@@ -1207,7 +1385,7 @@ export default function PlayRoomPage() {
                   )}
                   <div>
                     <div className="text-[11px] text-[#f3d27a] font-bold uppercase">{resolveDealPartner(modal.deal).label}</div>
-                    <div className="font-black text-base">{modal.deal.title}</div>
+                    <div className="font-black text-base">{modal.deal.title}</div>{modal.deckTag && <div className="text-[10px] text-emerald-200 font-semibold mt-0.5">{modal.deckTag}</div>}
                   </div>
                 </div>
                 <div className="p-5 text-sm text-slate-700 space-y-3">
