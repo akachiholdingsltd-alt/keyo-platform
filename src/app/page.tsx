@@ -121,7 +121,7 @@ export default async function HomePage() {
               &ldquo;Keyo&rdquo; Means <span className="text-[#f3d27a]">Harvest</span>—and Africa Is the World&apos;s Food Basket.
             </h2>
             <p className="text-sm sm:text-base text-emerald-100/90 leading-relaxed">
-              Across East Africa, <strong>Keyo</strong> is the word for <em>harvest</em>—that proud, joyful season when patience, sunlight, and hard work finally fill the granaries. It also carries a second meaning: <em>to spread and broadcast</em>.
+              Born in East Africa, the name <strong>Keyo</strong> means <em>harvest</em>—celebrating that proud, joyful season when patience, sunlight, and hard work finally fill the granaries. It also carries a second meaning: <em>to spread and broadcast</em>.
             </p>
             <p className="text-sm sm:text-base text-emerald-100/85 leading-relaxed">
               We created KEYO out of a deep belief and a quiet frustration: our continent holds the fertile land, the sunshine, the freshwater, and the youngest workforce on earth to feed the world—yet for too long, we have exported raw produce at harvest-glut prices while leaving the real wealth in cold storage, processing, logistics, insurance, agri-finance, and cross-border trade on the table.
