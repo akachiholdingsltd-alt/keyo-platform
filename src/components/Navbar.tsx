@@ -14,7 +14,7 @@ const NAV_ITEMS = [
   { href: "/admin", label: "Admin" },
 ];
 
-export default function Navbar({ initialSettings }: { initialSettings?: PlatformSettings }) {
+export default function Navbar({ initialSettings, customPages = [] }: { initialSettings?: PlatformSettings; customPages?: { slug: string; title: string }[] }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const settings = initialSettings ?? DEFAULT_PLATFORM_SETTINGS;
@@ -48,7 +48,7 @@ export default function Navbar({ initialSettings }: { initialSettings?: Platform
         </Link>
 
         <nav className="hidden md:flex items-center gap-1">
-          {NAV_ITEMS.map((item) => {
+          {[...NAV_ITEMS, ...customPages.map((cp) => ({ href: `/p/${cp.slug}`, label: cp.title }))].map((item) => {
             const active = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
             return (
               <Link

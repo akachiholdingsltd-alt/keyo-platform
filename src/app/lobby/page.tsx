@@ -17,7 +17,7 @@ export default function LobbyPage() {
   const [roleFilter, setRoleFilter] = useState<"all" | RoleCategory>("all");
   const [joinCode, setJoinCode] = useState("");
   const [creating, setCreating] = useState(false);
-  const [withBots, setWithBots] = useState(true);
+  const [withBots, setWithBots] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const selectedCountry = getCountry(countryCode);
@@ -46,7 +46,7 @@ export default function LobbyPage() {
       const data = await res.json();
       const code = data.roomCode || "SOLO01";
       router.push(
-        `/play/${code}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=0&bots=${withBots ? "1" : "0"}&piece=${encodeURIComponent(selectedPiece.icon)}&pieceName=${encodeURIComponent(selectedPiece.name)}`
+        `/play/${code}?country=${encodeURIComponent(countryCode)}&prof=${encodeURIComponent(professionId)}&dream=${encodeURIComponent(dreamId)}&name=${encodeURIComponent(displayName)}&seat=0&pid=${encodeURIComponent(data.playerId || "")}&bots=${withBots ? "1" : "0"}&piece=${encodeURIComponent(selectedPiece.icon)}&pieceName=${encodeURIComponent(selectedPiece.name)}`
       );
     } finally {
       setCreating(false);
@@ -109,7 +109,7 @@ export default function LobbyPage() {
             </select>
             <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#052017] cursor-pointer">
               <input type="checkbox" checked={withBots} onChange={(e) => setWithBots(e.target.checked)} className="accent-[#052017]" />
-              <span>+ 2 AI Rivals</span>
+              <span>Solo vs 2 AI Rivals</span>
             </label>
             <button
               type="button"

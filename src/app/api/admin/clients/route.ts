@@ -28,6 +28,8 @@ export async function POST(request: Request) {
     adHeadline = "",
     adDescription = "",
     ctaUrl = "",
+    brandLogoUrl = "",
+    productImageUrl = "",
     contractTermYears = 1,
     isActive = true,
   } = body ?? {};
@@ -69,6 +71,8 @@ export async function POST(request: Request) {
       ad_description: String(adDescription).trim(),
       featured_products: String(adDescription).trim(),
       cta_url: String(ctaUrl).trim(),
+      brand_logo_url: String(brandLogoUrl).trim(),
+      product_image_url: String(productImageUrl).trim(),
       contract_term_years: years,
       starts_at: now.toISOString(),
       expires_at: expires.toISOString(),

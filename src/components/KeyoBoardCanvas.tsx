@@ -13,6 +13,28 @@ interface Props {
 
 const TOKEN_COLORS = ["#f59e0b", "#38bdf8", "#f43f5e", "#a855f7", "#22c55e", "#fb923c"];
 
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
 export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand, pieceIcons = {} }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
@@ -31,7 +53,7 @@ export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand, pi
       const canvas = canvasRef.current;
       if (!canvas || !canvas.parentElement) return;
       const rect = canvas.parentElement.getBoundingClientRect();
-      const S = Math.max(300, Math.min(rect.width || 580, 640));
+      const S = Math.max(300, Math.min(rect.width || 580, rect.height || rect.width || 580, 620));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(S * dpr);
       canvas.height = Math.round(S * dpr);
@@ -116,10 +138,11 @@ export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand, pi
         ctx.fillText(lbl, x, y);
       });
 
-      // Track Divider Label Arc
-      ctx.fillStyle = "rgba(243, 210, 122, 0.55)";
+      // Track Divider Labels
+      ctx.fillStyle = "rgba(243, 210, 122, 0.6)";
       ctx.font = `700 ${Math.max(8, Math.round(S * 0.014))}px Inter, sans-serif`;
       ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
       ctx.fillText("AGRI-TYCOON FAST TRACK", cx, cy - S * 0.335);
       ctx.fillText("SUBSISTENCE VALUE CHAIN", cx, cy + S * 0.345);
 
@@ -165,27 +188,27 @@ export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand, pi
         ctx.fillText(abbr, x, y);
       });
 
-      // Multiplayer Tokens with Gold Halo
+      // Multiplayer Tokens with Active Gold Halo
       players.forEach((p, idx) => {
         const isOuter = p.track === "outer";
         const count = isOuter ? OUTER_SPACES.length : INNER_SPACES.length;
         const r = isOuter ? outerR : innerR;
         const tileR = isOuter ? outerTileR : innerTileR;
         const ang = (p.boardPosition / count) * Math.PI * 2 - Math.PI / 2;
-        const offset = (idx - (players.length - 1) / 2) * 8;
+        const offset = (idx - (players.length - 1) / 2) * 10;
         const x = cx + Math.cos(ang) * (r + offset);
         const y = cy + Math.sin(ang) * (r + offset);
         const isActive = p.id === activePlayerId;
 
         if (isActive) {
           ctx.beginPath();
-          ctx.arc(x, y, tileR * 0.78, 0, Math.PI * 2);
+          ctx.arc(x, y, tileR * 0.85, 0, Math.PI * 2);
           ctx.strokeStyle = "#f3d27a";
-          ctx.lineWidth = 3;
+          ctx.lineWidth = 3.2;
           ctx.stroke();
         }
 
-        const tokR = isActive ? tileR * 0.68 : tileR * 0.54;
+        const tokR = isActive ? tileR * 0.72 : tileR * 0.58;
         ctx.beginPath();
         ctx.arc(x, y, tokR, 0, Math.PI * 2);
         ctx.fillStyle = TOKEN_COLORS[idx % TOKEN_COLORS.length];
@@ -193,6 +216,7 @@ export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand, pi
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
+
         const icon = pieceIcons[p.id];
         if (icon) {
           ctx.font = `${Math.max(11, Math.round(tokR * 1.15))}px sans-serif`;
@@ -202,7 +226,7 @@ export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand, pi
         }
       });
 
-      // Center Hub Medallion with Official KEYO Logo
+      // Center Hub Medallion with Seamlessly Centered Official KEYO Logo
       const hubR = S * 0.165;
       ctx.beginPath();
       ctx.arc(cx, cy, hubR + 5, 0, Math.PI * 2);
@@ -213,34 +237,81 @@ export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand, pi
       ctx.beginPath();
       ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
       ctx.clip();
-      ctx.fillStyle = "#052017";
+
+      // Match exact dark forest emerald background of keyo-logo.webp
+      ctx.fillStyle = "#061b14";
       ctx.fillRect(cx - hubR, cy - hubR, hubR * 2, hubR * 2);
 
-      if (logoImgRef.current) {
-        const logoSize = hubR * 1.85;
-        ctx.drawImage(logoImgRef.current, cx - logoSize / 2, cy - logoSize / 2 - S * 0.015, logoSize, logoSize);
+      if (logoImgRef.current && logoImgRef.current.naturalWidth > 0) {
+        // Crop tightly around the K-wheat mark + KEYO + tagline so it sits dead-center
+        const iw = logoImgRef.current.naturalWidth;
+        const ih = logoImgRef.current.naturalHeight;
+        const sx = iw * 0.14;
+        const sy = ih * 0.21;
+        const sw = iw * 0.72;
+        const sh = ih * 0.65;
+        const aspect = sw / sh;
+        const drawW = hubR * 1.46;
+        const drawH = drawW / aspect;
+        ctx.drawImage(
+          logoImgRef.current,
+          sx,
+          sy,
+          sw,
+          sh,
+          cx - drawW / 2,
+          cy - drawH / 2 - hubR * 0.1,
+          drawW,
+          drawH
+        );
       } else {
         ctx.fillStyle = "#f3d27a";
         ctx.font = `900 ${Math.max(16, Math.round(S * 0.045))}px Inter, sans-serif`;
         ctx.textAlign = "center";
-        ctx.fillText("KEYO", cx, cy - 4);
+        ctx.textBaseline = "middle";
+        ctx.fillText("KEYO", cx, cy - hubR * 0.08);
       }
-
-      // Dynamic Bank Sponsor Ribbon at Bottom of Center Medallion
-      ctx.fillStyle = "rgba(194, 89, 44, 0.92)";
-      ctx.fillRect(cx - hubR, cy + hubR * 0.48, hubR * 2, hubR * 0.52);
-      ctx.fillStyle = "#ffffff";
-      ctx.font = `800 ${Math.max(8, Math.round(S * 0.0155))}px Inter, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.fillText(`BANK: ${bankBrand.toUpperCase().slice(0, 16)}`, cx, cy + hubR * 0.72);
       ctx.restore();
 
-      // Gold rim around center medallion
+      // Crisp Gold Rim Around Center Medallion
       ctx.beginPath();
       ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
       ctx.strokeStyle = "#d4a23a";
       ctx.lineWidth = 3.5;
       ctx.stroke();
+
+      // Centered, Unclipped Bank Sponsor Pill Badge Anchored Cleanly at Bottom of Medallion
+      const bankLabel = `BANK · ${bankBrand.toUpperCase()}`;
+      const badgeFontSize = Math.max(8, Math.round(S * 0.0155));
+      ctx.font = `800 ${badgeFontSize}px Inter, sans-serif`;
+      const measuredW = ctx.measureText(bankLabel).width;
+      const badgeW = Math.min(hubR * 1.95, Math.max(hubR * 1.25, measuredW + S * 0.042));
+      const badgeH = Math.max(18, Math.round(S * 0.04));
+      const badgeX = cx - badgeW / 2;
+      const badgeY = cy + hubR * 0.72;
+
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+      drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, badgeH / 2);
+      const pillGrad = ctx.createLinearGradient(badgeX, badgeY, badgeX + badgeW, badgeY);
+      pillGrad.addColorStop(0, "#b84f24");
+      pillGrad.addColorStop(1, "#d46a34");
+      ctx.fillStyle = pillGrad;
+      ctx.fill();
+      ctx.restore();
+
+      drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, badgeH / 2);
+      ctx.strokeStyle = "#f3d27a";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `800 ${badgeFontSize}px Inter, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(bankLabel, cx, badgeY + badgeH / 2 + 0.5, badgeW - 14);
     };
 
     draw();
@@ -249,7 +320,7 @@ export default function KeyoBoardCanvas({ players, activePlayerId, bankBrand, pi
   }, [players, activePlayerId, bankBrand, pieceIcons]);
 
   return (
-    <div className="relative w-full aspect-square max-h-[620px] mx-auto rounded-2xl overflow-hidden shadow-xl border-2 border-[#d4a23a]/50">
+    <div className="relative w-full max-w-[620px] aspect-square mx-auto rounded-2xl overflow-hidden shadow-xl border-2 border-[#d4a23a]/50">
       <canvas ref={canvasRef} className="w-full h-full block" />
     </div>
   );

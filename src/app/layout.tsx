@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
+import ActivityTracker from "@/components/ActivityTracker";
 import { createPublicSupabaseClient } from "@/lib/supabase/public";
 import { DEFAULT_PLATFORM_SETTINGS, type PlatformSettings } from "@/lib/game/data";
 
@@ -17,6 +18,7 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   let settings: PlatformSettings = DEFAULT_PLATFORM_SETTINGS;
+  let customPages: { slug: string; title: string }[] = [];
   const supabase = createPublicSupabaseClient();
   if (supabase) {
     const { data } = await supabase
@@ -25,12 +27,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       .eq("id", "default")
       .maybeSingle();
     if (data) settings = { ...DEFAULT_PLATFORM_SETTINGS, ...data };
+    const { data: pagesData } = await supabase.from("cms_pages").select("slug, title").eq("is_published", true).eq("show_in_nav", true);
+    if (pagesData) customPages = pagesData;
   }
 
   return (
     <html lang="en">
       <body className={`${inter.className} min-h-screen flex flex-col antialiased`}>
-        <Navbar initialSettings={settings} />
+        <ActivityTracker />
+        <Navbar initialSettings={settings} customPages={customPages} />
         <main className="flex-1">{children}</main>
         <div className="african-ribbon mt-12" />
         <footer className="bg-[#052017] text-emerald-100/80">

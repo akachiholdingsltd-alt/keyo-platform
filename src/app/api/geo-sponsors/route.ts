@@ -18,6 +18,8 @@ export async function GET(request: Request) {
       adHeadline: string;
       adDescription: string;
       ctaUrl: string;
+      brandLogoUrl: string;
+      productImageUrl: string;
       expiresAt: string | null;
       contractTermYears: number;
       lockedByExclusive: boolean;
@@ -42,6 +44,8 @@ export async function GET(request: Request) {
         adHeadline: row.ad_headline || "",
         adDescription: row.ad_description || row.featured_products || "",
         ctaUrl: row.cta_url || "",
+        brandLogoUrl: row.brand_logo_url || "",
+        productImageUrl: row.product_image_url || "",
         expiresAt: row.expires_at || null,
         contractTermYears: row.contract_term_years || 1,
         lockedByExclusive: false,
@@ -55,6 +59,8 @@ export async function GET(request: Request) {
         adHeadline: row.ad_headline || "",
         adDescription: row.ad_description || row.featured_products || "",
         ctaUrl: row.cta_url || "",
+        brandLogoUrl: row.brand_logo_url || "",
+        productImageUrl: row.product_image_url || "",
         expiresAt: row.expires_at || null,
         contractTermYears: row.contract_term_years || 1,
         lockedByExclusive: false,
@@ -68,6 +74,8 @@ export async function GET(request: Request) {
         adHeadline: row.ad_headline || "",
         adDescription: row.ad_description || row.featured_products || "",
         ctaUrl: row.cta_url || "",
+        brandLogoUrl: row.brand_logo_url || "",
+        productImageUrl: row.product_image_url || "",
         expiresAt: row.expires_at || null,
         contractTermYears: row.contract_term_years || 1,
         lockedByExclusive: true,
@@ -85,6 +93,8 @@ export async function GET(request: Request) {
       adHeadline: active?.adHeadline || "",
       adDescription: active?.adDescription || slot.inGameMechanic,
       ctaUrl: active?.ctaUrl || "",
+      brandLogoUrl: active?.brandLogoUrl || "",
+      productImageUrl: active?.productImageUrl || "",
       expiresAt: active?.expiresAt || null,
       contractTermYears: active?.contractTermYears || 1,
       isSponsored,

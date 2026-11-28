@@ -60,6 +60,8 @@ interface ResolvedSponsorSlot {
   adDescription: string;
   ctaUrl: string;
   isSponsored: boolean;
+  brandLogoUrl?: string;
+  productImageUrl?: string;
 }
 
 const DICE_FACES = ["⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
@@ -108,21 +110,46 @@ export default function PlayRoomPage() {
   const [fbText, setFbText] = useState("");
   const [fbSent, setFbSent] = useState<string | null>(null);
 
+  const [myPlayerId] = useState<string>(() => {
+    const pid = search.get("pid");
+    if (pid && pid.trim()) return pid.trim();
+    if (typeof window !== "undefined") {
+      const storageKey = `keyo_pid_${roomCode}_s${mySeat}`;
+      const existing = window.sessionStorage.getItem(storageKey);
+      if (existing) return existing;
+      const fresh = `p_${roomCode}_s${mySeat}_${Math.random().toString(36).slice(2, 7)}`;
+      window.sessionStorage.setItem(storageKey, fresh);
+      return fresh;
+    }
+    return `p_${roomCode}_s${mySeat}`;
+  });
+
   const initialPlayers = useMemo(() => {
     const profId = search.get("prof") || PROFESSIONS[0].id;
     const dreamId = search.get("dream") || DREAMS[0].id;
-    const name = search.get("name") || "Agri Investor";
-    const me = createPlayerState("local_p1", name, profId, dreamId);
+    const name = search.get("name") || (mySeat === 0 ? "Player 1" : `Player ${mySeat + 1}`);
+    const me = createPlayerState(myPlayerId, name, profId, dreamId);
     if (!withBots) return [me];
     const bot1Country = myCountryCode === "GH" ? "Kenya" : "Ghana";
     const bot2Country = myCountryCode === "ZA" ? "Nigeria" : "South Africa";
     const bot1 = createPlayerState("bot_1", `Amara (${bot1Country} AI)`, "aggregator", "d3");
     const bot2 = createPlayerState("bot_2", `Sipho (${bot2Country} AI)`, "storage", "d4");
     return [me, bot1, bot2];
-  }, [search, withBots, myCountryCode]);
+  }, [search, withBots, myCountryCode, myPlayerId, mySeat]);
 
   const [players, setPlayers] = useState<PlayerState[]>(initialPlayers);
+  const [pieceIcons, setPieceIcons] = useState<Record<string, string>>(() => ({
+    [myPlayerId]: myPieceIcon,
+    bot_1: myCountryCode === "GH" ? "🦁" : "👑",
+    bot_2: myCountryCode === "ZA" ? "🦅" : "🦌",
+  }));
+  const [playerCountries, setPlayerCountries] = useState<Record<string, string>>(() => ({
+    [myPlayerId]: myCountryCode,
+    bot_1: myCountryCode === "GH" ? "KE" : "GH",
+    bot_2: myCountryCode === "ZA" ? "NG" : "ZA",
+  }));
   const [currentTurnIndex, setCurrentTurnIndex] = useState(0);
+  const [remoteStatus, setRemoteStatus] = useState<string | null>(null);
   const [geoSlots, setGeoSlots] = useState<Record<string, ResolvedSponsorSlot>>({});
   const [turn, setTurn] = useState(1);
   const [diceVisual, setDiceVisual] = useState<string>("🎲 —");
@@ -147,25 +174,93 @@ export default function PlayRoomPage() {
   const [selectedMode, setSelectedMode] = useState<"air" | "sea" | "road">("air");
   const [usePapss, setUsePapss] = useState(true);
 
-  // Ephemeral Broadcast Chat
+  // Ephemeral Broadcast Chat & Realtime Room Sync Refs
   const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [copied, setCopied] = useState(false);
   const broadcastRef = useRef<ReturnType<NonNullable<ReturnType<typeof createClient>>["channel"]> | null>(null);
+  const playersRef = useRef<PlayerState[]>(players);
+  const pieceIconsRef = useRef<Record<string, string>>(pieceIcons);
+  const playerCountriesRef = useRef<Record<string, string>>(playerCountries);
+  const turnIndexRef = useRef<number>(currentTurnIndex);
+  const turnRef = useRef<number>(turn);
+  const diceVisualRef = useRef<string>(diceVisual);
+  const soundOnRef = useRef<boolean>(soundOn);
 
-  const myPlayer = players[mySeat] || players[0];
-  const activePlayer = players[currentTurnIndex % Math.max(1, players.length)] || myPlayer;
-  const isMyTurn = !isAnimating && (players.length <= 1 || currentTurnIndex % players.length === mySeat);
+  useEffect(() => { playersRef.current = players; }, [players]);
+  useEffect(() => { pieceIconsRef.current = pieceIcons; }, [pieceIcons]);
+  useEffect(() => { playerCountriesRef.current = playerCountries; }, [playerCountries]);
+  useEffect(() => { turnIndexRef.current = currentTurnIndex; }, [currentTurnIndex]);
+  useEffect(() => { turnRef.current = turn; }, [turn]);
+  useEffect(() => { diceVisualRef.current = diceVisual; }, [diceVisual]);
+  useEffect(() => { soundOnRef.current = soundOn; }, [soundOn]);
+
+  const myIndex = Math.max(0, players.findIndex((p) => p.id === myPlayerId));
+  const myPlayer = players[myIndex] || players[0];
+  const activeIdx = currentTurnIndex % Math.max(1, players.length);
+  const activePlayer = players[activeIdx] || myPlayer;
+  const isMyTurn = !isAnimating && !myPlayer.isWinner && activePlayer.id === myPlayer.id;
   const activeMacro = MACRO_CYCLES[Math.floor((turn - 1) / 4) % MACRO_CYCLES.length];
   const corridor = useMemo(() => resolveTradeCorridor(myCountryCode, destCode), [myCountryCode, destCode]);
 
   const bankSlot = geoSlots.bank;
+  function resolveDealPartner(deal: DealCard) {
+    let slotId = "bank";
+    if (deal.assetType === "agrovet" || deal.assetType === "crop") slotId = "agrovet";
+    else if (deal.assetType === "storage" || deal.assetType === "logistics") slotId = "coldchain";
+    else if (deal.assetType === "export") slotId = "marketing";
+    const sl = geoSlots[slotId];
+    if (sl?.isSponsored) {
+      return {
+        label: `${sl.activeBrand} — ${deal.partner.replace(/Keyo Bank/gi, sl.activeBrand)}`,
+        logo: sl.brandLogoUrl || "",
+        image: sl.productImageUrl || "",
+      };
+    }
+    return { label: deal.partner.replace(/Keyo Bank/gi, bankBrand), logo: bankSlot?.brandLogoUrl || "", image: "" };
+  }
+
   const bankBrand = bankSlot?.activeBrand || "Keyo Bank";
   const insBrand = geoSlots.insurance ? (geoSlots.insurance.isSponsored ? geoSlots.insurance.activeBrand : `${geoSlots.insurance.defaultBrand} (Open Bid)`) : "Keyo Shield Insurance";
   const legalBrand = geoSlots.legal ? (geoSlots.legal.isSponsored ? geoSlots.legal.activeBrand : `${geoSlots.legal.defaultBrand} (Open Bid)`) : "Keyo Agri-Legal";
   const agrovetBrand = geoSlots.agrovet ? (geoSlots.agrovet.isSponsored ? geoSlots.agrovet.activeBrand : `${geoSlots.agrovet.defaultBrand} (Open Bid)`) : "Keyo Certified Inputs";
 
-  // Load geo-fenced sponsors (brand + custom Ad Headline, Description, CTA Link)
+  function broadcastSyncState(
+    nextPlayers: PlayerState[],
+    nextTurnIndex: number,
+    nextTurn: number,
+    nextIcons: Record<string, string> = pieceIconsRef.current,
+    nextCountries: Record<string, string> = playerCountriesRef.current,
+    nextDice: string = diceVisualRef.current,
+    lastLog?: string
+  ) {
+    if (!broadcastRef.current) return;
+    broadcastRef.current.send({
+      type: "broadcast",
+      event: "sync_state",
+      payload: {
+        senderId: myPlayerId,
+        players: nextPlayers,
+        pieceIcons: nextIcons,
+        playerCountries: nextCountries,
+        currentTurnIndex: nextTurnIndex,
+        turn: nextTurn,
+        diceVisual: nextDice,
+        lastLog,
+      },
+    });
+  }
+
+  function broadcastTurnStatus(text: string | null) {
+    if (!broadcastRef.current) return;
+    broadcastRef.current.send({
+      type: "broadcast",
+      event: "turn_status",
+      payload: { senderId: myPlayerId, text },
+    });
+  }
+
+  // Load geo-fenced sponsors & connect Realtime 2-6 Player Room Sync
   useEffect(() => {
     fetch("/api/analytics", {
       method: "POST",
@@ -186,24 +281,147 @@ export default function PlayRoomPage() {
 
     const supabase = createClient();
     if (!supabase) return;
+
     const channel = supabase
-      .channel(`keyo_broadcast:${roomCode}`, { config: { broadcast: { self: true } } })
+      .channel(`keyo_room:${roomCode}`, { config: { broadcast: { self: false } } })
       .on("broadcast", { event: "chat" }, ({ payload }) => {
         if (payload?.message) setChatMsgs((prev) => [...prev.slice(-40), payload as ChatMsg]);
       })
-      .subscribe();
+      .on("broadcast", { event: "turn_status" }, ({ payload }) => {
+        if (payload?.senderId === myPlayerId) return;
+        setRemoteStatus(payload?.text || null);
+      })
+      .on("broadcast", { event: "player_hello" }, ({ payload }) => {
+        const incoming = payload?.player as PlayerState | undefined;
+        if (!incoming || incoming.id === myPlayerId) return;
+        const curPlayers = playersRef.current;
+        const alreadyIn = curPlayers.some((p) => p.id === incoming.id);
+        const mergedPlayers = alreadyIn
+          ? curPlayers.map((p) => (p.id === incoming.id ? { ...p, displayName: incoming.displayName } : p))
+          : [...curPlayers, incoming];
+        const mergedIcons = { ...pieceIconsRef.current, [incoming.id]: payload.pieceIcon || "🦁" };
+        const mergedCountries = { ...playerCountriesRef.current, [incoming.id]: payload.countryCode || "KE" };
+
+        playersRef.current = mergedPlayers;
+        pieceIconsRef.current = mergedIcons;
+        playerCountriesRef.current = mergedCountries;
+        setPlayers(mergedPlayers);
+        setPieceIcons(mergedIcons);
+        setPlayerCountries(mergedCountries);
+
+        if (!alreadyIn) {
+          playSfx(soundOnRef.current, "hop");
+          const joinMsg = `🤝 ${incoming.displayName} (${payload.countryCode || "AF"}) joined Room ${roomCode}!`;
+          setLogs((prev) => [joinMsg, ...prev].slice(0, 35));
+        }
+
+        // Reply with authoritative room state so the newcomer gets the full roster & turn index
+        channel.send({
+          type: "broadcast",
+          event: "sync_state",
+          payload: {
+            senderId: myPlayerId,
+            players: mergedPlayers,
+            pieceIcons: mergedIcons,
+            playerCountries: mergedCountries,
+            currentTurnIndex: turnIndexRef.current,
+            turn: turnRef.current,
+            diceVisual: diceVisualRef.current,
+          },
+        });
+      })
+      .on("broadcast", { event: "sync_state" }, ({ payload }) => {
+        if (!payload || payload.senderId === myPlayerId) return;
+        if (!Array.isArray(payload.players) || payload.players.length === 0) return;
+
+        const prevActive = playersRef.current[turnIndexRef.current % Math.max(1, playersRef.current.length)];
+        const wasMyTurn = prevActive?.id === myPlayerId;
+
+        let nextPlayers: PlayerState[] = payload.players;
+        const hasMe = nextPlayers.some((p) => p.id === myPlayerId);
+        const nextIcons = { ...pieceIconsRef.current, ...(payload.pieceIcons || {}), [myPlayerId]: myPieceIcon };
+        const nextCountries = { ...playerCountriesRef.current, ...(payload.playerCountries || {}), [myPlayerId]: myCountryCode };
+
+        if (!hasMe) {
+          const meState = playersRef.current.find((p) => p.id === myPlayerId) || initialPlayers[0];
+          nextPlayers = [...nextPlayers, meState];
+        }
+
+        const nextTurnIdx = typeof payload.currentTurnIndex === "number" ? payload.currentTurnIndex : turnIndexRef.current;
+        const nextTurnNum = typeof payload.turn === "number" ? payload.turn : turnRef.current;
+
+        playersRef.current = nextPlayers;
+        pieceIconsRef.current = nextIcons;
+        playerCountriesRef.current = nextCountries;
+        turnIndexRef.current = nextTurnIdx;
+        turnRef.current = nextTurnNum;
+
+        setPlayers(nextPlayers);
+        setPieceIcons(nextIcons);
+        setPlayerCountries(nextCountries);
+        setCurrentTurnIndex(nextTurnIdx);
+        setTurn(nextTurnNum);
+        if (payload.diceVisual) setDiceVisual(payload.diceVisual);
+        setRemoteStatus(null);
+
+        if (payload.lastLog) {
+          setLogs((prev) => [payload.lastLog, ...prev].slice(0, 35));
+        }
+
+        const newActive = nextPlayers[nextTurnIdx % nextPlayers.length];
+        if (!wasMyTurn && newActive?.id === myPlayerId) {
+          playSfx(soundOnRef.current, "payday");
+        }
+
+        if (!hasMe) {
+          channel.send({
+            type: "broadcast",
+            event: "sync_state",
+            payload: {
+              senderId: myPlayerId,
+              players: nextPlayers,
+              pieceIcons: nextIcons,
+              playerCountries: nextCountries,
+              currentTurnIndex: nextTurnIdx,
+              turn: nextTurnNum,
+              diceVisual: diceVisualRef.current,
+            },
+          });
+        }
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          const sendHello = () => {
+            const meNow = playersRef.current.find((p) => p.id === myPlayerId) || initialPlayers[0];
+            channel.send({
+              type: "broadcast",
+              event: "player_hello",
+              payload: {
+                player: meNow,
+                pieceIcon: myPieceIcon,
+                countryCode: myCountryCode,
+                seat: mySeat,
+              },
+            });
+          };
+          sendHello();
+          setTimeout(() => {
+            if (playersRef.current.length <= 1) sendHello();
+          }, 1400);
+        }
+      });
+
     broadcastRef.current = channel;
     return () => {
       supabase.removeChannel(channel);
       broadcastRef.current = null;
     };
-  }, [roomCode, myCountryCode]);
+  }, [roomCode, myCountryCode, myPlayerId, myPieceIcon, mySeat]);
 
-  // Automatic AI Rival Turn Runner
+  // Automatic AI Rival Turn Runner (only runs for bot_ players)
   useEffect(() => {
     if (!withBots || modal || isAnimating || myPlayer.isWinner) return;
     const idx = currentTurnIndex % players.length;
-    if (idx === mySeat) return;
     const bot = players[idx];
     if (!bot || !bot.id.startsWith("bot_")) return;
 
@@ -222,12 +440,16 @@ export default function PlayRoomPage() {
         pushLog(`${bot.displayName} rolled ${r.dice.join("+")} → ${r.landedSpace.label}.`);
       }
       const prog = evaluateProgression(nextBot);
-      setPlayers((prev) => prev.map((p, i) => (i === idx ? prog.next : p)));
-      setCurrentTurnIndex((i) => (i + 1) % players.length);
+      const nextPlayers = playersRef.current.map((p, i) => (i === idx ? prog.next : p));
+      const nextIdx = (idx + 1) % nextPlayers.length;
+      playersRef.current = nextPlayers;
+      turnIndexRef.current = nextIdx;
+      setPlayers(nextPlayers);
+      setCurrentTurnIndex(nextIdx);
     }, 950);
 
     return () => clearTimeout(timer);
-  }, [currentTurnIndex, withBots, modal, isAnimating, players, mySeat, bankBrand, myPlayer.isWinner]);
+  }, [currentTurnIndex, withBots, modal, isAnimating, players, bankBrand, myPlayer.isWinner]);
 
   const prof = PROFESSIONS.find((p) => p.id === myPlayer.professionId) ?? PROFESSIONS[0];
   const dream = DREAMS.find((d) => d.id === myPlayer.dreamId) ?? DREAMS[0];
@@ -252,14 +474,27 @@ export default function PlayRoomPage() {
     setLogs((prev) => [`T${turn}: ${msg}`, ...prev].slice(0, 35));
   }
 
-  function commitPlayer(updated: PlayerState, advanceTurn = false) {
+  function commitPlayer(updated: PlayerState, advanceTurn = false, syncLog?: string) {
     const delta = updated.cash - myPlayer.cash;
     if (delta !== 0) flashCash(delta);
     const prog = evaluateProgression(updated);
-    setPlayers((prev) => prev.map((p, idx) => (idx === mySeat ? prog.next : p)));
+    const nextPlayers = playersRef.current.map((p) => (p.id === myPlayerId ? prog.next : p));
+    const nextTurnIdx = advanceTurn
+      ? (turnIndexRef.current + 1) % Math.max(1, nextPlayers.length)
+      : turnIndexRef.current;
+    const nextTurnNum = advanceTurn ? turnRef.current + 1 : turnRef.current;
+
+    playersRef.current = nextPlayers;
+    turnIndexRef.current = nextTurnIdx;
+    turnRef.current = nextTurnNum;
+    setPlayers(nextPlayers);
     if (advanceTurn) {
-      setCurrentTurnIndex((i) => (i + 1) % Math.max(1, players.length));
+      setCurrentTurnIndex(nextTurnIdx);
+      setTurn(nextTurnNum);
+      broadcastTurnStatus(null);
     }
+    broadcastSyncState(nextPlayers, nextTurnIdx, nextTurnNum, pieceIconsRef.current, playerCountriesRef.current, diceVisualRef.current, syncLog);
+
     if (prog.promotedToFastTrack) {
       playSfx(soundOn, "win");
       pushLog(`🎉 ESCAPED SUBSISTENCE TRAP! Entered Agri-Tycoon Fast Track with ${formatMoney(prog.next.ftBaseIncome)} KEYO Day income!`);
@@ -269,12 +504,25 @@ export default function PlayRoomPage() {
     }
   }
 
+  function forceSkipTurn() {
+    if (players.length <= 1) return;
+    const nextIdx = (turnIndexRef.current + 1) % players.length;
+    const skipped = players[turnIndexRef.current % players.length];
+    turnIndexRef.current = nextIdx;
+    setCurrentTurnIndex(nextIdx);
+    setRemoteStatus(null);
+    const msg = `⏭️ Skipped ${skipped?.displayName || "inactive player"}'s turn.`;
+    pushLog(msg);
+    broadcastSyncState(playersRef.current, nextIdx, turnRef.current, pieceIconsRef.current, playerCountriesRef.current, diceVisualRef.current, msg);
+  }
+
   // Animated Dice Tumble + Step-by-Step Token Hops!
   function handleRoll(diceCount: 1 | 2) {
     if (myPlayer.isWinner || modal || !isMyTurn || isAnimating) return;
     setIsAnimating(true);
     setShowCoach(false);
     playSfx(soundOn, "dice");
+    broadcastTurnStatus(`🎲 ${myPlayer.displayName} is rolling the dice...`);
 
     const res = applyRoll(myPlayer, diceCount);
     const steps = res.dice.reduce((a, b) => a + b, 0);
@@ -299,7 +547,7 @@ export default function PlayRoomPage() {
           hop += 1;
           playSfx(soundOn, "hop");
           const tempPos = (myPlayer.boardPosition + hop) % spaces.length;
-          setPlayers((prev) => prev.map((p, idx) => (idx === mySeat ? { ...p, boardPosition: tempPos } : p)));
+          setPlayers((prev) => prev.map((p) => (p.id === myPlayerId ? { ...p, boardPosition: tempPos } : p)));
           if (hop >= steps) {
             clearInterval(hopInt);
             setIsAnimating(false);
@@ -311,7 +559,6 @@ export default function PlayRoomPage() {
   }
 
   function finishLanding(res: ReturnType<typeof applyRoll>) {
-    setTurn((t) => t + 1);
     if (res.passedPayday) {
       playSfx(soundOn, "payday");
       const adjustedPay = myPlayer.track === "outer" ? myPlayer.ftBaseIncome + myPlayer.ftAddedIncome : monthlyCashFlow;
@@ -321,7 +568,14 @@ export default function PlayRoomPage() {
 
     const sp = res.landedSpace;
     const needsModal = ["opportunity", "doodad", "market", "downsized", "audit", "baby", "ft_deal", "ft_dream"].includes(sp.type);
-    commitPlayer(res.next, !needsModal);
+    if (needsModal) {
+      broadcastTurnStatus(`🃏 ${myPlayer.displayName} landed on ${sp.label} and is deciding...`);
+    }
+    commitPlayer(
+      res.next,
+      !needsModal,
+      `${myPlayer.displayName} rolled ${res.dice.join("+")} → ${sp.label}`
+    );
 
     if (sp.type === "opportunity") {
       setModal({ kind: "opportunity_choice" });
@@ -459,10 +713,9 @@ export default function PlayRoomPage() {
     if (!text) return;
     setChatInput("");
     const msg: ChatMsg = { id: `m_${Date.now()}`, sender_name: `${myPlayer.displayName} (${myCountry.code})`, message: text };
+    setChatMsgs((prev) => [...prev.slice(-40), msg]);
     if (broadcastRef.current) {
       broadcastRef.current.send({ type: "broadcast", event: "chat", payload: msg });
-    } else {
-      setChatMsgs((prev) => [...prev, msg]);
     }
   }
 
@@ -564,37 +817,111 @@ export default function PlayRoomPage() {
         </div>
       </div>
 
-      {/* Players / AI Rivals Strip */}
-      {players.length > 1 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-2.5 flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-extrabold uppercase text-slate-500 mr-1">Race:</span>
+      {/* Live Multiplayer / Turn Order Strip */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-extrabold uppercase text-slate-500 mr-1">
+            {players.length > 1 ? `Players (${players.length}):` : "Room Status:"}
+          </span>
           {players.map((p, idx) => {
-            const active = idx === currentTurnIndex % players.length;
+            const active = p.id === activePlayer.id;
+            const isMe = p.id === myPlayerId;
             const pf = computeFinances(p);
+            const icon = pieceIcons[p.id] || "🦁";
+            const cCode = playerCountries[p.id] || "";
             return (
-              <div key={p.id} className={`px-3 py-1 rounded-xl border flex items-center gap-2 ${active ? "border-[#d4a23a] bg-amber-50 font-bold" : "border-slate-200 bg-slate-50"}`}>
-                <span>{active ? "▶ " : ""}{p.displayName}</span>
-                <span className="text-emerald-800">{formatMoney(p.cash)}</span>
+              <div
+                key={p.id}
+                className={`px-3 py-1.5 rounded-xl border flex items-center gap-2 transition ${
+                  active
+                    ? "border-[#052017] bg-emerald-50 ring-2 ring-[#d4a23a] font-bold text-[#052017]"
+                    : "border-slate-200 bg-slate-50 text-slate-700"
+                }`}
+              >
+                <span>{icon}</span>
+                <span>
+                  {active ? "▶ " : ""}
+                  {p.displayName}
+                  {isMe ? " (You)" : ""}
+                  {cCode ? ` [${cCode}]` : ""}
+                </span>
+                <span className="text-emerald-800 font-bold">{formatMoney(p.cash)}</span>
                 <span className="text-[10px] text-slate-500">Passive: {formatMoney(pf.passiveIncome)}</span>
+                {active && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#052017] text-[#f3d27a] text-[9px] font-black uppercase">
+                    Turn
+                  </span>
+                )}
               </div>
             );
           })}
+          {players.length === 1 && !withBots && (
+            <span className="text-slate-500 italic">
+              Waiting for friends to join Room <strong>{roomCode}</strong> (share code above) — you can start rolling anytime!
+            </span>
+          )}
         </div>
-      )}
+        {players.length > 1 && !isMyTurn && !activePlayer.id.startsWith("bot_") && (
+          <button
+            type="button"
+            onClick={forceSkipTurn}
+            className="px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+            title="Use if the active player disconnected"
+          >
+            Skip Turn &rarr;
+          </button>
+        )}
+      </div>
 
       {/* Main 2-Column Responsive Layout */}
       <div className="grid lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-7 space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-sm">
-            <KeyoBoardCanvas players={players} activePlayerId={activePlayer.id} bankBrand={bankBrand} pieceIcons={{ local_p1: myPieceIcon, bot_1: myCountryCode === "GH" ? "🦁" : "👑", bot_2: myCountryCode === "ZA" ? "🦅" : "🦌" }} />
-            <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-sm space-y-3">
+            {/* Unmistakable Active Turn Banner */}
+            <div
+              className={`rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold transition ${
+                myPlayer.isWinner
+                  ? "bg-gradient-to-r from-[#d4a23a] to-[#c2592c] text-white"
+                  : isMyTurn
+                  ? "bg-gradient-to-r from-[#052017] to-[#0b3b2c] text-white border-2 border-[#d4a23a]"
+                  : "bg-amber-50 text-[#052017] border-2 border-[#d4a23a]/70"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span className={`inline-block w-2.5 h-2.5 rounded-full ${isMyTurn ? "bg-emerald-400 animate-pulse" : "bg-amber-500"}`} />
+                <span className="text-sm font-black">
+                  {myPlayer.isWinner
+                    ? "🏆 You Won KEYO!"
+                    : isMyTurn
+                    ? `YOUR TURN — ${myPlayer.displayName}`
+                    : `WAITING FOR ${activePlayer.displayName.toUpperCase()}`}
+                </span>
+              </div>
+              <span className={isMyTurn ? "text-[#f3d27a]" : "text-slate-600"}>
+                {myPlayer.isWinner
+                  ? "Champion of African Agribusiness"
+                  : isMyTurn
+                  ? modal
+                    ? "Complete your card decision"
+                    : "Roll the dice below to move"
+                  : remoteStatus || `It is ${activePlayer.displayName}'s turn to play...`}
+              </span>
+            </div>
+
+            <KeyoBoardCanvas players={players} activePlayerId={activePlayer.id} bankBrand={bankBrand} pieceIcons={pieceIcons} />
+
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="px-3.5 py-2 rounded-xl bg-[#f8f4ec] border border-[#d4a23a]/50 font-black text-lg text-[#052017] min-w-[84px] text-center">
                   {diceVisual}
                 </div>
                 <div className="text-xs text-slate-600">
                   <div className="font-bold text-slate-900 text-sm">
-                    {myPlayer.isWinner ? "🏆 Champion!" : isMyTurn ? "Your Turn!" : `${activePlayer.displayName}'s Turn...`}
+                    {myPlayer.isWinner
+                      ? "🏆 Champion!"
+                      : isMyTurn
+                      ? "🟢 Your Turn — Roll Now!"
+                      : `⏳ ${activePlayer.displayName}'s Turn`}
                   </div>
                   <div>{myPlayer.track === "outer" ? "Agri-Tycoon Fast Track" : "Subsistence Value Chain"}</div>
                 </div>
@@ -603,9 +930,21 @@ export default function PlayRoomPage() {
                 type="button"
                 disabled={myPlayer.isWinner || Boolean(modal) || !isMyTurn}
                 onClick={() => handleRoll(myPlayer.track === "outer" ? 2 : 1)}
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#d4a23a] to-[#c2592c] text-white font-extrabold text-sm shadow disabled:opacity-50"
+                className={`px-6 py-2.5 rounded-xl font-extrabold text-sm shadow transition ${
+                  isMyTurn && !modal && !myPlayer.isWinner
+                    ? "bg-gradient-to-r from-[#d4a23a] to-[#c2592c] text-white hover:brightness-110"
+                    : "bg-slate-200 text-slate-500 cursor-not-allowed shadow-none"
+                }`}
               >
-                {isAnimating ? "Rolling..." : myPlayer.track === "outer" ? "🎲 Roll 2 Dice" : "🎲 Roll Dice"}
+                {isAnimating
+                  ? "Rolling..."
+                  : !isMyTurn
+                  ? `⏳ ${activePlayer.displayName.split(" ")[0]}'s Turn`
+                  : modal
+                  ? "Finish Card..."
+                  : myPlayer.track === "outer"
+                  ? "🎲 Roll 2 Dice"
+                  : "🎲 Roll Dice"}
               </button>
             </div>
           </div>
@@ -786,9 +1125,13 @@ export default function PlayRoomPage() {
             type="button"
             disabled={myPlayer.isWinner || Boolean(modal) || !isMyTurn}
             onClick={() => handleRoll(myPlayer.track === "outer" ? 2 : 1)}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#d4a23a] to-[#c2592c] text-white font-black text-xs disabled:opacity-50"
+            className={`px-4 py-2 rounded-xl font-black text-xs ${
+              isMyTurn && !modal && !myPlayer.isWinner
+                ? "bg-gradient-to-r from-[#d4a23a] to-[#c2592c] text-white"
+                : "bg-white/15 text-slate-300 cursor-not-allowed"
+            }`}
           >
-            {isAnimating ? "..." : "🎲 Roll"}
+            {isAnimating ? "..." : !isMyTurn ? `⏳ Wait` : "🎲 Roll"}
           </button>
         </div>
       </div>
@@ -858,11 +1201,19 @@ export default function PlayRoomPage() {
 
             {modal.kind === "deal" && (
               <>
-                <div className="bg-[#052017] text-white px-5 py-4">
-                  <div className="text-[11px] text-[#f3d27a] font-bold uppercase">{modal.deal.partner}</div>
-                  <div className="font-black text-base">{modal.deal.title}</div>
+                <div className="bg-[#052017] text-white px-5 py-4 flex items-center gap-3">
+                  {resolveDealPartner(modal.deal).logo && (
+                    <img src={resolveDealPartner(modal.deal).logo} alt="Sponsor" className="w-10 h-10 rounded-lg object-cover border border-[#d4a23a]/60 bg-white" />
+                  )}
+                  <div>
+                    <div className="text-[11px] text-[#f3d27a] font-bold uppercase">{resolveDealPartner(modal.deal).label}</div>
+                    <div className="font-black text-base">{modal.deal.title}</div>
+                  </div>
                 </div>
                 <div className="p-5 text-sm text-slate-700 space-y-3">
+                  {resolveDealPartner(modal.deal).image && (
+                    <img src={resolveDealPartner(modal.deal).image} alt="Partner Product" className="w-full h-36 object-cover rounded-xl border border-slate-200" />
+                  )}
                   <p>{modal.deal.desc}</p>
                   <div className="grid grid-cols-3 gap-2 text-xs">
                     <div className="p-2 rounded-lg bg-slate-100">Cost: <strong>{formatMoney(modal.deal.cost)}</strong></div>
@@ -1000,7 +1351,11 @@ export default function PlayRoomPage() {
             <div className="p-5 space-y-4 text-xs">
               {(bankSlot?.adHeadline || bankSlot?.adDescription) && (
                 <div className="rounded-xl bg-[#f8f4ec] border border-[#d4a23a]/50 p-3.5 space-y-1">
-                  {bankSlot.adHeadline && <div className="font-black text-[#052017] text-sm">{bankSlot.adHeadline}</div>}
+                  <div className="flex items-center gap-3">
+                    {bankSlot.brandLogoUrl && <img src={bankSlot.brandLogoUrl} alt={bankBrand} className="w-11 h-11 rounded-lg object-cover border bg-white" />}
+                    {bankSlot.adHeadline && <div className="font-black text-[#052017] text-sm">{bankSlot.adHeadline}</div>}
+                  </div>
+                  {bankSlot.productImageUrl && <img src={bankSlot.productImageUrl} alt="Product" className="w-full h-36 object-cover rounded-xl border mt-2" />}
                   <p className="text-slate-700">{bankSlot.adDescription}</p>
                   {bankSlot.ctaUrl ? (
                     <a href={bankSlot.ctaUrl} target="_blank" rel="noreferrer" className="inline-block font-bold text-[#c2592c] underline">
