@@ -64,6 +64,7 @@ export default function PlayRoomPage() {
   const [players, setPlayers] = useState<PlayerState[]>([initialPlayer]);
   const [currentTurnIndex, setCurrentTurnIndex] = useState(0);
   const [bankBrand, setBankBrand] = useState("Keyo Bank");
+  const [sectorBrands, setSectorBrands] = useState<Record<string, string>>({ bank: "Keyo Bank", insurance: "Keyo Shield Insurance", agrovet: "Keyo Certified Inputs", coldchain: "Keyo Cold-Chain", legal: "Keyo Agri-Legal", marketing: "Keyo Export Desk" });
   const [turn, setTurn] = useState(1);
   const [lastDice, setLastDice] = useState<string>("—");
   const [agronomistPlan, setAgronomistPlan] = useState(false);
@@ -96,14 +97,20 @@ export default function PlayRoomPage() {
     const supabase = createClient();
     if (!supabase) return;
 
-    supabase
-      .from("sponsor_slots")
-      .select("active_brand, default_brand")
-      .eq("id", "bank")
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data) setBankBrand(data.active_brand || data.default_brand || "Keyo Bank");
-      });
+    fetch(`/api/geo-sponsors?country=${encodeURIComponent(myCountryCode)}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d?.slots)) {
+          const map: Record<string, string> = {};
+          for (const sl of d.slots) {
+            map[sl.id] = sl.isSponsored ? sl.activeBrand : `${sl.defaultBrand} (Open Bid)`;
+          }
+          setSectorBrands((prev) => ({ ...prev, ...map }));
+          const bankSlot = d.slots.find((x: { id: string; activeBrand: string }) => x.id === "bank");
+          if (bankSlot?.activeBrand) setBankBrand(bankSlot.activeBrand);
+        }
+      })
+      .catch(() => {});
 
     const channel = supabase
       .channel(`keyo_broadcast:${roomCode}`, { config: { broadcast: { self: true } } })
@@ -390,21 +397,21 @@ export default function PlayRoomPage() {
           onClick={() => commitPlayer({ ...myPlayer, insured: myPlayer.professionId === "insurer" ? true : !myPlayer.insured })}
           className={`px-3 py-1.5 rounded-xl font-bold border ${myPlayer.insured ? "bg-emerald-900 text-white border-emerald-900" : "bg-slate-50 text-slate-700 border-slate-200"}`}
         >
-          Agri-Insurance: {myPlayer.insured ? "ON" : "OFF"}
+          {sectorBrands.insurance}: {myPlayer.insured ? "ON" : "OFF"}
         </button>
         <button
           type="button"
           onClick={() => commitPlayer({ ...myPlayer, legalRetainer: myPlayer.professionId === "lawyer" ? true : !myPlayer.legalRetainer })}
           className={`px-3 py-1.5 rounded-xl font-bold border ${myPlayer.legalRetainer ? "bg-emerald-900 text-white border-emerald-900" : "bg-slate-50 text-slate-700 border-slate-200"}`}
         >
-          Agri-Lawyer: {myPlayer.legalRetainer ? "ON" : "OFF"}
+          {sectorBrands.legal}: {myPlayer.legalRetainer ? "ON" : "OFF"}
         </button>
         <button
           type="button"
           onClick={() => setAgronomistPlan((v) => !v)}
           className={`px-3 py-1.5 rounded-xl font-bold border ${agronomistPlan ? "bg-emerald-900 text-white border-emerald-900" : "bg-slate-50 text-slate-700 border-slate-200"}`}
         >
-          Agronomist Plan: {agronomistPlan ? "ON" : "OFF"}
+          {sectorBrands.agrovet}: {agronomistPlan ? "ON" : "OFF"}
         </button>
         <button
           type="button"
@@ -432,6 +439,35 @@ export default function PlayRoomPage() {
               >
                 {myPlayer.track === "outer" ? "Roll 2 Dice (Fast Track)" : "Roll Dice"}
               </button>
+            </div>
+          </div>
+
+          {/* Tabletop Card Deck Stacks (Monopoly / CASHFLOW Feel) */}
+          <div className="grid grid-cols-5 gap-2 text-center text-[10px]">
+            <div className="rounded-xl bg-emerald-800 text-white p-2.5 border-2 border-[#f3d27a] shadow">
+              <div className="text-base">🌱</div>
+              <div className="font-black uppercase mt-0.5">Small Deals</div>
+              <div className="text-emerald-200">28 Cards</div>
+            </div>
+            <div className="rounded-xl bg-amber-600 text-white p-2.5 border-2 border-[#f3d27a] shadow">
+              <div className="text-base">🚜</div>
+              <div className="font-black uppercase mt-0.5">Big Deals</div>
+              <div className="text-amber-100">22 Cards</div>
+            </div>
+            <div className="rounded-xl bg-sky-700 text-white p-2.5 border-2 border-[#f3d27a] shadow">
+              <div className="text-base">🌍</div>
+              <div className="font-black uppercase mt-0.5">Market</div>
+              <div className="text-sky-100">18 Cards</div>
+            </div>
+            <div className="rounded-xl bg-[#c2592c] text-white p-2.5 border-2 border-[#f3d27a] shadow">
+              <div className="text-base">⚡</div>
+              <div className="font-black uppercase mt-0.5">Field Crises</div>
+              <div className="text-orange-100">Live Choices</div>
+            </div>
+            <div className="rounded-xl bg-rose-600 text-white p-2.5 border-2 border-[#f3d27a] shadow">
+              <div className="text-base">😅</div>
+              <div className="font-black uppercase mt-0.5">Doodads</div>
+              <div className="text-rose-100">12 Cards</div>
             </div>
           </div>
 

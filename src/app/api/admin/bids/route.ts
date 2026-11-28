@@ -8,7 +8,7 @@ function isValidAdminPin(pin: string | null | undefined): boolean {
 
 export async function POST(request: Request) {
   const body = await request.json();
-  const { pin, action, bidId, slotId, activeBrand, floorBidKes } = body ?? {};
+  const { pin, action, bidId, slotId, countryCode = "PAN_AFRICA", activeBrand } = body ?? {};
 
   if (!isValidAdminPin(pin)) {
     return NextResponse.json({ error: "Invalid Admin PIN." }, { status: 401 });
@@ -30,10 +30,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Bid not found." }, { status: 404 });
     }
 
+    const targetCountry = bid.country_code || "PAN_AFRICA";
+
     await supabase
       .from("sponsor_bids")
       .update({ status: "outbid" })
       .eq("slot_id", bid.slot_id)
+      .eq("country_code", targetCountry)
       .neq("id", bid.id);
 
     await supabase
@@ -41,58 +44,55 @@ export async function POST(request: Request) {
       .update({ status: "accepted" })
       .eq("id", bid.id);
 
-    const { error: slotErr } = await supabase
-      .from("sponsor_slots")
-      .update({
-        status: "active_sponsor",
+    const { error: geoErr } = await supabase
+      .from("geo_sponsor_assignments")
+      .upsert({
+        slot_id: bid.slot_id,
+        country_code: targetCountry,
         active_brand: bid.company_name,
+        featured_products: bid.proposed_products || "",
+        billing_cycle: bid.billing_cycle || "annual",
         updated_at: new Date().toISOString(),
-      })
-      .eq("id", bid.slot_id);
+      });
 
-    if (slotErr) {
-      return NextResponse.json({ error: slotErr.message }, { status: 500 });
+    if (geoErr) {
+      return NextResponse.json({ error: geoErr.message }, { status: 500 });
     }
-    return NextResponse.json({ ok: true, activatedBrand: bid.company_name, slotId: bid.slot_id });
+    return NextResponse.json({
+      ok: true,
+      activatedBrand: bid.company_name,
+      slotId: bid.slot_id,
+      countryCode: targetCountry,
+    });
   }
 
   if (action === "reset_slot" && slotId) {
     const { error } = await supabase
-      .from("sponsor_slots")
-      .update({
-        status: "open_for_bidding",
-        active_brand: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", slotId);
+      .from("geo_sponsor_assignments")
+      .delete()
+      .eq("slot_id", slotId)
+      .eq("country_code", countryCode);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
-    return NextResponse.json({ ok: true, slotId });
+    return NextResponse.json({ ok: true, slotId, countryCode });
   }
 
-  if (action === "override_slot" && slotId) {
-    const updateData: Record<string, unknown> = {
-      updated_at: new Date().toISOString(),
-    };
-    if (typeof activeBrand === "string") {
-      updateData.active_brand = activeBrand.trim() || null;
-      updateData.status = activeBrand.trim() ? "active_sponsor" : "open_for_bidding";
-    }
-    if (Number(floorBidKes) > 0) {
-      updateData.floor_bid_kes = Number(floorBidKes);
-    }
-
+  if (action === "override_slot" && slotId && activeBrand) {
     const { error } = await supabase
-      .from("sponsor_slots")
-      .update(updateData)
-      .eq("id", slotId);
+      .from("geo_sponsor_assignments")
+      .upsert({
+        slot_id: slotId,
+        country_code: countryCode,
+        active_brand: String(activeBrand).trim(),
+        updated_at: new Date().toISOString(),
+      });
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
-    return NextResponse.json({ ok: true, slotId });
+    return NextResponse.json({ ok: true, slotId, countryCode });
   }
 
   return NextResponse.json({ error: "Unsupported action." }, { status: 400 });
